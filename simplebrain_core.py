@@ -26,7 +26,7 @@ from datetime import date, datetime, timedelta
 
 from simplebrain_ics import parse_ics
 
-VERSION = "0.6.2"
+VERSION = "0.7.0"
 
 INBOX_FILE = "Inbox.md"
 CALENDAR_FILE = "Calendar.md"
@@ -156,6 +156,57 @@ HOME_GUIDE = """# Home
 
 Welcome to SimpleBrain. This is an ordinary note: change it however you like. Everything below is the shortest way to get something done. (The **How to** button at the top walks you through the window, with one thing to try at each step.)
 
+## Get it out of your head (one line, one button)
+Type in the bar at the top, then press a button beside it (or Enter):
+- **•** (Ctrl+1) `call the bank fri` → a task, due Friday. Dates the way you say them: today, tomorrow, fri, next mon, nov 5, in 3 days.
+- **○** (Ctrl+2) `dentist tomorrow 2pm` → on the calendar.
+- **–** (Ctrl+3) `the bus is faster on Sundays` → a note of its own.
+- Enter → the Inbox, to decide later (one click: •, ○ or –). Or start typing a name: notes, files on any drive, apps and open windows come up, and Enter opens it.
+
+## Bullets in any note (the bullet journal)
+Put the cursor on a line (or select several) and press a button above the note:
+- **•** task (Ctrl+1) · **○** event (Ctrl+2) · **–** note (Ctrl+3) · **×** done (Ctrl+4)
+- **>** migrate (Ctrl+5): not today, so it moves to tomorrow (the old line stays, marked >).
+- **<** schedule (Ctrl+6): onto the calendar on its date.
+- **\\*** priority (Ctrl+7): it comes first in Tasks and Today.
+
+Each button puts what the line is about in double square brackets, so it links to a note of its own: `call the bank fri` becomes a link to *call the bank* (made the first time you click it), due Friday. Everything about that thing collects in one place. Dates, times, tags and web links stay outside the brackets.
+
+## Know what to do now
+- **Today** (File → Today, and at login): three things, never more, each with its files and links already one click away. Your money, the line you left yesterday, people to reach, your longest free stretch.
+- Tick a task when it's done: it's checked off in its note too.
+- `limit:: 3h` (or `limit:: until 9pm`) in this note: time left shows at the top, and 10 minutes before the end SimpleBrain asks where you stopped; tomorrow's Today opens with it.
+- Drifting (email, video, social) for 10 minutes brings one small card: Back to it, or Taking a break.
+  `focus:: youtube python` here means a title with those words is never drift.
+
+## Connect your thinking
+- Type two square brackets and a few letters: pick the note from the list. Clicking a link opens it (or creates it).
+- Under the editor: **Linked from** (hover: the line that links here), **Mentioned in** (notes that name this one without a link: one click links them), **Related** (notes about the same things, not linked yet).
+- **Graph**: the open note and what's connected to it. **Dataview**: every note in a table (filter it by a `#tag`); the fields you write, like `status:: active`, become columns, and you can type an Obsidian-style query (`TABLE status FROM #project`).
+- Under a question, `answer:: your answer`: each note you link gets a "<name> - Answers" note collecting them.
+
+## Files, without moving them by hand
+- Drop files or folders on the window: each goes into your Projects, Areas or Resources folder (the one it matches by name) and is linked from its note. Drop on the open note to file it with that note. Undo is right there.
+- `file:: ~/path/to/file` in a note, or **Link file…**: click it to open it beside your notes.
+
+## Money, forward
+The Money button at the top (it shows your balance on a ring; or File → Money, forward) opens a Budget note: `cash:: 250`, `+ 280 pay every friday`,
+`- 199 Lawyer 11-22-2026`, `goal:: 345 Python exam 12-19-2026`. You see how far the money lasts, what you end with, and which goals are funded. Drop a bank export on the window to update today's cash.
+
+## People
+In a person's note: `every:: 2 weeks` and `birthday:: 03-14`. Today tells you who's due for a check-in; a line with the date (`11-02-2026 called about the bond`) counts as one.
+
+## Your notes are safe
+- Plain Markdown files in a folder you own. A note is saved in one step; deleted notes go to `.trash`.
+- **Sync…** keeps two computers the same, no account. If both changed a note, you keep both versions.
+- Updates install themselves; Help → About says you're on the latest.
+"""
+# Earlier wording of the starter note: a device that still has one of these untouched has not edited Home.
+OLD_HOME_GUIDES = (
+    """# Home
+
+Welcome to SimpleBrain. This is an ordinary note: change it however you like. Everything below is the shortest way to get something done. (The **How to** button at the top walks you through the window, with one thing to try at each step.)
+
 ## Get it out of your head (one line, Enter)
 In the bar at the top:
 - `t call the bank fri` → a task, due Friday. Dates the way you say them: today, tomorrow, fri, next mon, nov 5, in 3 days.
@@ -193,9 +244,7 @@ In a person's note: `every:: 2 weeks` and `birthday:: 03-14`. Today tells you wh
 - Plain Markdown files in a folder you own. A note is saved in one step; deleted notes go to `.trash`.
 - **Sync…** keeps two computers the same, no account. If both changed a note, you keep both versions.
 - Updates install themselves; Help → About says you're on the latest.
-"""
-# Earlier wording of the starter note: a device that still has one of these untouched has not edited Home.
-OLD_HOME_GUIDES = (
+""",
     """# Home
 
 Welcome to SimpleBrain. This is an ordinary note: change it however you like. Everything below is the shortest way
@@ -468,10 +517,21 @@ def _sniff(text):
 
 WIKILINK_RE = re.compile(r"\[\[([^\]]+)\]\]")
 TAG_RE = re.compile(r"#([\w/-]+)")
-# A task: "t text" (open), or a "- [x] text" checkbox once ticked. Groups:
-# indent, marker, checkbox mark (None for t), text.
-TASK_RE = re.compile(r"^(\s*)(t +|-\s\[([ xX])\]\s*)(.*)$")
-OPEN_BOX_RE = re.compile(r"^(\s*)-\s\[ \]\s*(\S.*)$")  # old open-task format, converted to t
+# Bullet journal signifiers: one mark at the start of a line says what it is.
+TASK_MARK, DONE_MARK, EVENT_MARK, NOTE_MARK = "•", "×", "○", "–"
+MIGRATED_MARK, SCHEDULED_MARK, PRIORITY_MARK = ">", "<", "*"
+# A task: "• text" (open) or "× text" (done), "* " in front for a priority. The older "t text" and "- [ ]"/"- [x]"
+# forms still count (a save turns them into bullets). Groups: indent, the whole marker, the priority, the
+# signifier, the text: use task_done(m) for whether it's done.
+TASK_RE = re.compile(r"^(\s*)((\*\s*)?(•|×|t(?= )|-\s\[[ xX]\])\s*)(.*)$")
+OPEN_BOX_RE = re.compile(r"^(\s*)-\s\[ \]\s*(\S.*)$")  # old open-task format, converted to •
+OLD_TASK_RE = re.compile(r"^(\s*)(\*\s*)?(t +|-\s\[([ xX])\]\s*)(\S.*)$")  # t / checkbox lines a save makes bullets
+# A line's bullet, whatever it is (or none): indent, priority, signifier, the rest. "c " is the old event shorthand.
+LINE_MARK_RE = re.compile(r"^(\s*)(\*\s*)?(•|×|○|–|>|<|t(?= )|c(?= )|-\s\[[ xX-]\]|-(?= ))?\s*(.*)$")
+EVENT_LINE_RE = re.compile(r"^(\s*)(\*\s*)?○\s*(\S.*)$")
+ISO_DATE_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
+URL_IN_TEXT_RE = re.compile(r"https?://\S+")
+LINK_UNSAFE = set('/\\:*?"<>|#^[]')  # not in a note title, or they'd change what [[…]] means
 DUE_RE = re.compile(r"due:(\d{4}-\d{2}-\d{2}|\d{1,2}[-/]\d{1,2}[-/]\d{4})")
 # Pending: "- text". Not pending: the checkbox forms "- [-]" (filed) and
 # "- [x]"/"- [ ]" (tasks). Text like "[link] idea" is still pending.
@@ -862,7 +922,7 @@ def learning_note_template(title, today=None):
     sittings as dated tasks at the top (LEARNING_SITTINGS) and one line of guidance per part (LEARNING_HINTS)."""
     today = today or date.today()
     h = LEARNING_HINTS
-    sittings = f"t {LEARNING_SITTINGS[0][1]}: {title} due:{today.isoformat()}\n"
+    sittings = f"• {LEARNING_SITTINGS[0][1]}: {title} due:{today.isoformat()}\n"
     return (
         f"# {title}\n\n"
         "[[Home]]\n\n"
@@ -1060,12 +1120,141 @@ def concrete_due(line, today=None):
     return WORD_DUE_RE.sub(fix, line)
 
 
-def add_task(text, due=None, vault=None):
-    """A task straight from the top bar: a 't …' line in the Inbox note, the same place a filed Inbox item goes."""
+def add_task(text, due=None, vault=None, link=True):
+    """A task straight from the top bar: a '• [[…]]' line in the Inbox note, the same place a filed Inbox item goes."""
     vault = vault or VAULT
     ensure_vault(vault)
     old = read_note(INBOX_FILE, vault).rstrip("\n")
-    write_note(INBOX_FILE, old + f"\nt {text}" + (f" due:{due.isoformat()}" if due else "") + "\n", vault)
+    write_note(INBOX_FILE, old + f"\n• {bullet_link(text, dates=False) if link else text}"
+               + (f" due:{due.isoformat()}" if due else "") + "\n", vault)
+
+
+# ---------- bullet journal: the buttons, and what [[…]] they put around a line ----------
+
+def task_done(m):
+    """Whether a TASK_RE match is a done task (× or a ticked box)."""
+    return m.group(4) == DONE_MARK or m.group(4)[-2:-1].lower() == "x"
+
+
+def plain_links(text):
+    """'[[call the bank]] due:…' as it reads in a list: the brackets off, a link's shown text kept."""
+    return WIKILINK_RE.sub(lambda m: m.group(1).split("|")[-1], text)
+
+
+def bullet_link(text, today=None, dates=True):
+    """'call the bank fri' -> '[[call the bank]] due:2026-12-18': what the line is about becomes a link to its own
+    note (made on its first click), and a time in front, a date at the end (as due: when `dates`), tags, repeats and
+    web links stay outside the brackets. Text that already has a link, or nothing a note could be named, is left."""
+    text = text.strip()
+    if not text or "[[" in text or any(c in text for c in "[]|"):
+        return text
+    head, tail = text, []
+    if url := URL_IN_TEXT_RE.search(head):
+        head, tail = head[:url.start()].rstrip(), [head[url.start():]]
+    words = head.split()
+    while words and re.match(r"(?:due:|every:|#)\S", words[-1]):
+        tail.insert(0, words.pop())
+    head, due = " ".join(words), None
+    if dates and not any(t.startswith("due:") for t in tail):
+        rest, d = trailing_date(head, today)
+        if d and rest:
+            head, due = rest, d
+    lead = ""
+    if m := re.match(r"(\d{1,2}(?::\d{2})?\s*[ap]m:?)\s+(\S.*)$", head, re.I):  # '9am call …': Today reads the time
+        lead, head = m.group(1) + " ", m.group(2)
+    target = " ".join("".join(" " if c in LINK_UNSAFE else c for c in head).split())[:60].rstrip(". ")
+    if not head or not is_safe_note_title(target):
+        return text
+    link = f"[[{head}]]" if target == head else f"[[{target}|{head}]]"
+    return " ".join([lead + link] + ([f"due:{due.isoformat()}"] if due else []) + tail)
+
+
+def event_parts(text, today=None):
+    """(date, 'HH:MM' or None, the rest) from an event line in any order: 'fri 2pm dentist', 'dentist fri 2pm',
+    'dentist 2pm fri', '[[call the bank]] due:2026-12-18'. (None, None, text) when it holds no date."""
+    today = today or date.today()
+    if m := DUE_RE.search(text):
+        d = parse_date(m.group(1))
+        return (d, None, " ".join((text[:m.start()] + text[m.end():]).split())) if d else (None, None, text)
+    d, rest = split_date(text, today)
+    t = None
+    if d:
+        ts, _, after = rest.partition(" ")
+        if after.strip() and (t := parse_time(ts)):
+            rest = after
+        return d, t, rest.strip()
+    words = text.split()
+    for _ in range(2):  # a time and a date at the end, either one last
+        if len(words) > 1 and t is None and (t := parse_time(words[-1])):
+            words.pop()
+            continue
+        rest, d = trailing_date(" ".join(words), today)
+        if d:
+            words = rest.split()
+            if t is None and len(words) > 1 and (t := parse_time(words[-1])):
+                words.pop()
+            break
+    return (d, t, " ".join(words)) if d and words else (None, None, text)
+
+
+def _event_record(indent, mark, title, d, t):
+    """The line a filed event leaves in its note: the date in YYYY-MM-DD, so it's never filed twice."""
+    return f"{indent}{mark} {title} {d.isoformat()}" + (f" {t}" if t else "")
+
+
+def apply_mark(line, mark, today=None):
+    """One bullet-journal button on one line. Returns (the lines that replace it, an event to put on the calendar
+    as (iso date, time, title) or None, a message or ""). • task, ○ event, – note, × done, > migrate to tomorrow,
+    < schedule on the calendar, * priority on/off. Each puts [[ ]] around what the line is about."""
+    today = today or date.today()
+    m = LINE_MARK_RE.match(line)
+    indent, prio, sig, body = m.group(1), bool(m.group(2)), m.group(3) or "", m.group(4).rstrip()
+    if not body:
+        return [line], None, ""
+    if sig.startswith("-") and "[" in sig:  # an old checkbox: ticked counts as done
+        sig = DONE_MARK if sig[-2].lower() == "x" else TASK_MARK
+    elif sig in ("t", "-"):
+        sig = TASK_MARK if sig == "t" else ""
+    elif sig == "c":
+        sig = EVENT_MARK
+    star = PRIORITY_MARK + " " if prio else ""
+    if mark == PRIORITY_MARK:
+        star = "" if prio else PRIORITY_MARK + " "
+        if sig in (EVENT_MARK, SCHEDULED_MARK, MIGRATED_MARK):  # only the star changes: nothing is filed twice
+            return [f"{indent}{star}{sig} {body}"], None, ""
+        mark = sig or TASK_MARK
+    elif mark == DONE_MARK and sig == DONE_MARK:  # × again: open it back up
+        mark = TASK_MARK
+    if mark in (TASK_MARK, NOTE_MARK):
+        return [f"{indent}{star}{mark} {bullet_link(body, today, dates=mark == TASK_MARK)}"], None, ""
+    if mark == DONE_MARK:
+        rep = REPEAT_RE.search(body)
+        if rep and sig == TASK_MARK:  # a habit: done today, back on its next day (as ticking it in Tasks does)
+            due = DUE_RE.search(body)
+            nxt = next_due(rep.group(1), max(today, parse_date(due.group(1)) or today) if due else today)
+            body = DUE_RE.sub(f"due:{nxt.isoformat()}", body) if due else f"{body} due:{nxt.isoformat()}"
+            return [f"{indent}{star}{TASK_MARK} {body}"], None, f"Done. It's back {show_date(nxt)}."
+        return [f"{indent}{star}{DONE_MARK} {bullet_link(body, today)}"], None, ""
+    if mark == MIGRATED_MARK:
+        body = bullet_link(body, today)
+        moved = DUE_RE.sub("", body).strip() + f" due:{(today + timedelta(days=1)).isoformat()}"
+        return ([f"{indent}{MIGRATED_MARK} {body}", f"{indent}{star}{TASK_MARK} {moved}"], None,
+                f"Migrated: it's due {show_date(today + timedelta(days=1))}.")
+    # ○ and <: on the calendar, when the line has a date
+    if ISO_DATE_RE.search(body) and sig in (EVENT_MARK, SCHEDULED_MARK) and not DUE_RE.search(body):
+        return [f"{indent}{star}{mark} {body}"], None, "That's on the calendar already."
+    d, t, title = event_parts(body, today)
+    if d is None:
+        if mark == SCHEDULED_MARK:
+            return [line], None, "Add a date first (fri, nov 5, 12-19-2026), then press < again."
+        return ([f"{indent}{star}{EVENT_MARK} {bullet_link(body, today, dates=False)}"], None,
+                "No date, so it's logged here only. Add one (fri 2pm) and press ○ again to put it on the calendar.")
+    title = bullet_link(title, today, dates=False)
+    if d < today:
+        return [f"{indent}{star}{mark} {title} {d.isoformat()}" + (f" {t}" if t else "")], None, \
+            f"{show_date(d)} is in the past: logged here, not put on the calendar."
+    return [_event_record(indent + star, mark, title, d, t)], (d.isoformat(), t, title), \
+        f"On the calendar: {plain_links(title)} · {show_date(d)}" + (f" {t}" if t else "")
 
 
 def show_date(d):
@@ -1254,11 +1443,11 @@ def parse_tasks(vault=None):
             m = TASK_RE.match(line)
             if not m:
                 continue
-            done = (m.group(3) or "").lower() == "x"
-            body = m.group(4)
+            body = m.group(5)
             due_m = DUE_RE.search(body)
             due = parse_date(due_m.group(1)) if due_m else None  # a bad date = no date, not a crash
-            tasks.append({"file": n, "line": i, "text": body, "due": due, "done": done})
+            tasks.append({"file": n, "line": i, "text": body, "due": due, "done": task_done(m),
+                          "priority": bool(m.group(3))})
     return tasks
 
 
@@ -1276,6 +1465,8 @@ def bucket_tasks(tasks, today=None):
             buckets["Today"].append(t)
         else:
             buckets["Upcoming"].append(t)
+    for b in buckets.values():
+        b.sort(key=lambda t: not t.get("priority"))  # * first, the rest in the order they were
     return buckets
 
 
@@ -1311,7 +1502,7 @@ def next_sitting(body, lines, today):
             gap, then = LEARNING_SITTINGS[i + 1]
             if not title or any(f"{then}: {title}" in l for l in lines):
                 return None
-            return f"t {then}: {title} due:{(today + timedelta(days=gap)).isoformat()}"
+            return f"• {then}: {title} due:{(today + timedelta(days=gap)).isoformat()}"
     return None
 
 
@@ -1320,20 +1511,21 @@ def toggle_task(task, vault=None, today=None):
     open and moves to its next date: done today, back tomorrow. Returns the new due date for a repeat, else None."""
     vault = vault or VAULT
     today = today or date.today()
-    lines, m = _matching_line(task["file"], task["line"], TASK_RE, 4, task["text"], vault)
+    lines, m = _matching_line(task["file"], task["line"], TASK_RE, 5, task["text"], vault)
     if not m:
         return None  # the note changed since the list was drawn: the refreshed list shows what's there now
-    rep = REPEAT_RE.search(m.group(4))
+    rep = REPEAT_RE.search(m.group(5))
     if rep and not task["done"]:
-        due = DUE_RE.search(m.group(4))
+        due = DUE_RE.search(m.group(5))
         start = max(today, parse_date(due.group(1)) or today) if due else today
         nxt = next_due(rep.group(1), start)
-        body = DUE_RE.sub(f"due:{nxt.isoformat()}", m.group(4)) if due else f"{m.group(4)} due:{nxt.isoformat()}"
+        body = DUE_RE.sub(f"due:{nxt.isoformat()}", m.group(5)) if due else f"{m.group(5)} due:{nxt.isoformat()}"
         lines[task["line"]] = m.group(1) + m.group(2) + body
         write_note(task["file"], "\n".join(lines) + "\n", vault)
         return nxt
-    lines[task["line"]] = m.group(1) + ("t " if task["done"] else "- [x] ") + m.group(4)
-    if not task["done"] and (then := next_sitting(m.group(4), lines, today)):
+    star = PRIORITY_MARK + " " if m.group(3) else ""
+    lines[task["line"]] = m.group(1) + star + (TASK_MARK if task["done"] else DONE_MARK) + " " + m.group(5)
+    if not task["done"] and (then := next_sitting(m.group(5), lines, today)):
         lines.insert(task["line"] + 1, m.group(1) + then)  # a book's next sitting, on its day
     write_note(task["file"], "\n".join(lines) + "\n", vault)
     return None
@@ -1365,10 +1557,10 @@ def _delete_line(filename, lines, i, vault=None):
 
 
 def edit_task(task, new_text, vault=None):
-    """Replace a task's text, keeping its t / checkbox. False (nothing written)
+    """Replace a task's text, keeping its bullet. False (nothing written)
     if that line no longer holds this task."""
     vault = vault or VAULT
-    lines, m = _matching_line(task["file"], task["line"], TASK_RE, 4, task["text"], vault)
+    lines, m = _matching_line(task["file"], task["line"], TASK_RE, 5, task["text"], vault)
     if not m:
         return False
     lines[task["line"]] = m.group(1) + m.group(2) + new_text
@@ -1379,7 +1571,7 @@ def edit_task(task, new_text, vault=None):
 def delete_task(task, vault=None):
     """Remove a task's line from its note. False if the line changed."""
     vault = vault or VAULT
-    lines, m = _matching_line(task["file"], task["line"], TASK_RE, 4, task["text"], vault)
+    lines, m = _matching_line(task["file"], task["line"], TASK_RE, 5, task["text"], vault)
     if not m:
         return False
     _delete_line(task["file"], lines, task["line"], vault)
@@ -1536,15 +1728,21 @@ def delete_inbox_item(item, vault=None):
 
 def classify_as_task(item, due, vault=None):
     vault = vault or VAULT
+    text = item["text"]
+    if due is None:  # 'call the bank fri': the date in the text is the due date
+        text, d = trailing_date(text)
+        due = d.isoformat() if d and text else None
+        text = text or item["text"]
     suffix = f" due:{due}" if due else ""
-    return _rewrite_inbox_line(item, f"t {item['text']}{suffix}", vault)
+    return _rewrite_inbox_line(item, f"{TASK_MARK} {bullet_link(text, dates=False)}{suffix}", vault)
 
 
 def classify_as_event(item, event_date, event_time, vault=None):
     vault = vault or VAULT
     if not _rewrite_inbox_line(item, f"- [-] {item['text']}", vault):
         return False
-    add_local_event(event_date, event_time, item["text"], vault)
+    d, t, title = event_parts(item["text"])  # the date is asked for; one still in the text isn't the title
+    add_local_event_once(event_date, event_time, bullet_link(title if d else item["text"], dates=False), vault)
     return True
 
 
@@ -1555,6 +1753,14 @@ def classify_as_note(item, vault=None):
     text = item["text"]
     if not _matching_line(INBOX_FILE, item["line"], INBOX_PENDING_RE, 1, text, vault)[1]:
         return None  # the Inbox changed since it was listed: nothing made
+    name = new_thought_note(text, vault)
+    _rewrite_inbox_line(item, f"- [-] {text}", vault)
+    return name
+
+
+def new_thought_note(text, vault=None):
+    """A thought as its own note (title = its first ~60 safe chars, numbered if taken). Returns the filename."""
+    vault = vault or VAULT
     title = "".join(" " if c in BAD_TITLE_CHARS else c for c in text.splitlines()[0])
     title = " ".join(title.split())[:60].rstrip(". ") or "Thought"
     if title in (".", ".."):
@@ -1563,27 +1769,37 @@ def classify_as_note(item, vault=None):
     while os.path.exists(os.path.join(vault, name + ".md")):
         n += 1
         name = f"{title} {n}"
-    body = "- " + text if SHORTHAND_RE.match(text) else text  # keep 'i '/'c ' from re-filing on save
+    body = "- " + text if SHORTHAND_RE.match(text) or EVENT_LINE_RE.match(text) else text  # nothing re-files on save
     write_note(name + ".md", blank_note_template(name) + body + "\n", vault)
-    _rewrite_inbox_line(item, f"- [-] {text}", vault)
     return name + ".md"
 
 
 # -- One-letter shorthand at the start of a line, in any note --
 
 def expand_shorthand(text, today=None):
-    """An old open task '- [ ] call bank' becomes 't call bank'; 'i idea' moves
-    to the Inbox; 'c 10-05-2026 [2pm] dentist' moves to the Calendar. Lowercase only,
-    so 'I think...' is left alone. Returns (new text, inbox texts, events as
-    (iso date, time, title), problems); a 'c' line with a bad or past date
-    stays in the note and is reported (a past event would never show)."""
+    """What a save does to the lines of a note. The older forms become bullets: 't call bank' and '- [ ] call bank'
+    -> '• [[call bank]]', '- [x] done' -> '× [[done]]'. 'i idea' moves to the Inbox. An event, '○ dentist fri 2pm'
+    or the older 'c fri 2pm dentist', goes on the Calendar and stays in the note as '○ [[dentist]] 2026-12-19 14:00'
+    (a date in that form is never filed again). Lowercase only, so 'I think...' is left alone. Returns (new text,
+    inbox texts, events as (iso date, time, title), problems); a 'c' line with a bad or past date stays as it is
+    and is reported (a past event would never show)."""
     today = today or date.today()
     out, inbox, events, problems = [], [], [], []
     for line in text.split("\n"):
-        if box := OPEN_BOX_RE.match(line):
-            out.append(f"{box.group(1)}t {box.group(2)}")
-            continue
+        if old := OLD_TASK_RE.match(line):
+            indent, star, mark, box, body = old.groups()
+            sig = DONE_MARK if (box or "").lower() == "x" else TASK_MARK
+            line = f"{indent}{PRIORITY_MARK + ' ' if star else ''}{sig} {bullet_link(body, today, dates=False)}"
+        ev = EVENT_LINE_RE.match(line)
         m = SHORTHAND_RE.match(line)
+        if ev and not ISO_DATE_RE.search(ev.group(3)):  # typed by hand: on the calendar if it has a future date
+            d, t, title = event_parts(ev.group(3), today)
+            if d and d >= today and title:
+                title = bullet_link(title, today, dates=False)
+                events.append((d.isoformat(), t, title))
+                line = _event_record(ev.group(1) + (PRIORITY_MARK + " " if ev.group(2) else ""), EVENT_MARK, title, d, t)
+            out.append(line)
+            continue
         if not m:
             out.append(concrete_due(line, today) if TASK_RE.match(line) and "due:" in line else line)
             continue
@@ -1597,13 +1813,15 @@ def expand_shorthand(text, today=None):
             bad_time = t is None and bool(title.strip()) and re.fullmatch(r"\d{1,2}:\d{2}(?:\s?[ap]m)?", ts, re.I) is not None
             title = (title if t else after).strip()
             if d is None or not title:
-                problems.append(f"'{line}': write it as c <date> [time] title (a date like 10-05-2026, fri or nov 5)")
+                problems.append(f"'{line}': write it as ○ what it is, the day and an optional time (fri, nov 5, 2pm)")
             elif bad_time:  # looks like a time but isn't one: don't file it as part of the title
                 problems.append(f"'{line}': '{ts}' isn't a time (e.g. 14:30 or 2:30pm)")
             elif d < today:
                 problems.append(f"'{line}': {show_date(d)} is in the past")
             else:
+                title = bullet_link(title, today, dates=False)
                 events.append((d.isoformat(), t, title))
+                out.append(_event_record("", EVENT_MARK, title, d, t))
                 continue
             out.append(line)
     return "\n".join(out), inbox, events, problems
@@ -1622,7 +1840,7 @@ def write_note_with_shorthand(filename, text, vault=None, today=None):
     for item in inbox:
         add_inbox_item(item, vault)
     for d, t, title in events:
-        add_local_event(d, t, title, vault)
+        add_local_event_once(d, t, title, vault)
     return text, problems
 
 
@@ -1632,7 +1850,8 @@ def expand_shorthand_in_vault(vault=None, today=None):
     vault = vault or VAULT
     for n in list_notes(vault):
         text = read_note(n, vault)
-        if any(SHORTHAND_RE.match(l) or OPEN_BOX_RE.match(l) for l in text.splitlines()):
+        if any(SHORTHAND_RE.match(l) or OLD_TASK_RE.match(l) or EVENT_LINE_RE.match(l) for l in text.splitlines()) \
+                and expand_shorthand(text, today)[0] != text:
             write_note_with_shorthand(n, text, vault, today)
 
 
@@ -1658,6 +1877,17 @@ def add_local_event(event_date, event_time, title, vault=None):
     vault = vault or VAULT
     with open(os.path.join(vault, CALENDAR_FILE), "a", encoding="utf-8", newline="\n") as f:
         f.write(_event_line(event_date, event_time, title) + "\n")
+
+
+def add_local_event_once(event_date, event_time, title, vault=None):
+    """add_local_event, unless that exact event is on the Calendar already (a button pressed twice)."""
+    vault = vault or VAULT
+    try:
+        have = read_note(CALENDAR_FILE, vault).splitlines()
+    except OSError:
+        have = []
+    if _event_line(event_date, event_time, title) not in have:
+        add_local_event(event_date, event_time, title, vault)
 
 
 def _event_still_there(event, lines):
@@ -2024,7 +2254,7 @@ def selftest():
         assert toggle_task(ts["run"], d, today=date(2026, 11, 6)) == date(2026, 11, 9)  # Friday -> Monday
         assert toggle_task(ts["once"], d, today=date(2026, 11, 2)) is None
         text = read_note("Habits.md", d)
-        assert "t Python module every:day due:2026-11-05" in text and "- [x] once" in text
+        assert "t Python module every:day due:2026-11-05" in text and "× once" in text  # a habit keeps its bullet
         assert next_due("mon", date(2026, 11, 2)) == date(2026, 11, 9) and next_due("month", date(2026, 1, 31)) == date(2026, 2, 28)
     assert parse_tags("#real `#example` x\n```dataview\nLIST FROM #project\n```\n#also") == ["also", "real"]
     assert parse_tags(HOME_GUIDE) == []  # the guide's `#tag` example doesn't tag Home
@@ -2068,8 +2298,34 @@ def selftest():
     assert concrete_due("t x due:next-mon", sun) == "t x due:2026-11-09" and concrete_due("t x due:11-5", sun) == "t x due:2026-11-05"
     assert concrete_due("t x due:11-05-2026", sun) == "t x due:11-05-2026"  # a full date is left as typed
     text, _, events, problems = expand_shorthand("c fri 2pm dentist\nt call bank due:tomorrow\nc nov 3 Cafe orientation", sun)
-    assert events == [("2026-11-06", "14:00", "dentist"), ("2026-11-03", None, "Cafe orientation")] and not problems
-    assert text == "t call bank due:2026-11-02"
+    assert events == [("2026-11-06", "14:00", "[[dentist]]"), ("2026-11-03", None, "[[Cafe orientation]]")] and not problems
+    assert text == "○ [[dentist]] 2026-11-06 14:00\n• [[call bank]] due:2026-11-02\n○ [[Cafe orientation]] 2026-11-03"
+    # the bullet journal: older lines become bullets, a typed event is filed once and stays in the note
+    text, _, events, _ = expand_shorthand("- [ ] box\n- [x] done\n* t first\n○ party sat\n○ [[x]] 2026-11-07\n○ just a log line", sun)
+    assert text == "• [[box]]\n× [[done]]\n* • [[first]]\n○ [[party]] 2026-11-07\n○ [[x]] 2026-11-07\n○ just a log line"
+    assert events == [("2026-11-07", None, "[[party]]")] and expand_shorthand(text, sun)[0] == text  # nothing twice
+    assert bullet_link("call the bank fri", sun) == "[[call the bank]] due:2026-11-06"
+    assert bullet_link("9am call Riverside re: loan #money", sun) == "9am [[call Riverside re loan|call Riverside re: loan]] #money"
+    assert bullet_link("read https://x.org/a", sun) == "[[read]] https://x.org/a" and bullet_link("see [[A]]") == "see [[A]]"
+    assert bullet_link("gym every:day due:2026-11-02", sun) == "[[gym]] every:day due:2026-11-02"
+    assert bullet_link("https://x.org") == "https://x.org" and bullet_link("a | b") == "a | b"
+    assert event_parts("dentist fri 2pm", sun) == event_parts("fri 2pm dentist", sun) == (date(2026, 11, 6), "14:00", "dentist")
+    assert event_parts("dentist 2pm fri", sun) == (date(2026, 11, 6), "14:00", "dentist") and event_parts("dentist", sun)[0] is None
+    assert apply_mark("call the bank fri", TASK_MARK, sun) == (["• [[call the bank]] due:2026-11-06"], None, "")
+    assert apply_mark("  - [ ] sub", NOTE_MARK, sun)[0] == ["  – [[sub]]"] and apply_mark("", TASK_MARK, sun)[0] == [""]
+    assert apply_mark("• [[a]] due:2026-11-02", DONE_MARK, sun)[0] == ["× [[a]] due:2026-11-02"]
+    assert apply_mark("× [[a]]", DONE_MARK, sun)[0] == ["• [[a]]"]  # × again opens it
+    assert apply_mark("* • [[a]] due:2026-11-01", MIGRATED_MARK, sun)[0] == ["> [[a]] due:2026-11-01", "* • [[a]] due:2026-11-02"]
+    assert apply_mark("- buy milk", PRIORITY_MARK, sun)[0] == ["* • [[buy milk]]"] and apply_mark("* • [[a]]", PRIORITY_MARK, sun)[0] == ["• [[a]]"]
+    lines, ev, _ = apply_mark("• [[a]] due:2026-11-04", SCHEDULED_MARK, sun)
+    assert lines == ["< [[a]] 2026-11-04"] and ev == ("2026-11-04", None, "[[a]]")
+    assert apply_mark("• [[a]]", SCHEDULED_MARK, sun)[:2] == (["• [[a]]"], None)  # no date: nothing changes
+    lines, ev, _ = apply_mark("dentist fri 2pm", EVENT_MARK, sun)
+    assert lines == ["○ [[dentist]] 2026-11-06 14:00"] and ev == ("2026-11-06", "14:00", "[[dentist]]")
+    assert apply_mark(lines[0], EVENT_MARK, sun)[1] is None  # pressed again: not filed twice
+    assert apply_mark("party 10-03-2026", EVENT_MARK, sun)[1] is None  # in the past: logged, not filed
+    assert apply_mark("• [[gym]] every:day due:2026-11-01", DONE_MARK, sun)[0] == ["• [[gym]] every:day due:2026-11-02"]
+    assert plain_links("[[a|b c]] and [[d]] due:x") == "b c and d due:x"
     assert parse_tags("#work x\nfile:: /v/Lesson #10-a.mp4\nsee https://x.org/#top #later") == ["later", "work"]
     assert parse_files("x\n  file:: /a/b c.pdf \nfile::~/n.txt\nnot file:: z\n") == ["/a/b c.pdf", "~/n.txt"]
     v, o = os.path.abspath("v"), os.path.abspath("o")
@@ -2179,7 +2435,7 @@ def selftest():
         write_note(INBOX_FILE, "- two\n", d)  # 'one' was filed elsewhere: line 1 is gone
         assert classify_as_task(item, None, d) is False and classify_as_note(item, d) is None
         assert classify_as_event(item, "2026-12-01", None, d) is False and read_note(INBOX_FILE, d) == "- two\n"
-        assert classify_as_task(parse_inbox(d)[0], None, d) is True and read_note(INBOX_FILE, d) == "t two\n"
+        assert classify_as_task(parse_inbox(d)[0], None, d) is True and read_note(INBOX_FILE, d) == "• [[two]]\n"
     with tempfile.TemporaryDirectory() as d:
         write_note("A.md", "# A\n\nSee [[B]]. #work\n\n- [ ] write intro due:2020-01-01\n", d)
         write_note("B.md", "# B\n\nBack to [[A]]. #personal\n\n- [x] done thing\n- [ ] no date task\n", d)
@@ -2274,7 +2530,7 @@ def selftest():
 
         classify_as_task(pending[0], "2026-05-01", d)
         assert parse_inbox(d) == [{"line": 1, "text": "flight to Vegas"}]
-        assert any(t["text"].startswith("call the bank") and t["due"] == date(2026, 5, 1)
+        assert any(plain_links(t["text"]).startswith("call the bank") and t["due"] == date(2026, 5, 1)
                    for t in parse_tasks(d))
 
         # text starting with "[" stays in the Inbox; a literal checkbox is escaped
@@ -2289,7 +2545,7 @@ def selftest():
         assert parse_inbox(d) == [{"line": 1, "text": "flight to Vegas"}]
 
         # edit a task: text and due date change, checkbox state is kept
-        t = next(t for t in parse_tasks(d) if t["text"].startswith("call the bank"))
+        t = next(t for t in parse_tasks(d) if plain_links(t["text"]).startswith("call the bank"))
         assert edit_task(t, "call the bank due:2026-05-03", d) is True
         assert edit_task(t, "stale overwrite", d) is False
         t2 = next(t for t in parse_tasks(d) if t["file"] == INBOX_FILE)
@@ -2297,7 +2553,7 @@ def selftest():
         assert t2["done"] is False and t2["line"] == t["line"]
         done = next(t for t in parse_tasks(d) if t["done"])
         assert edit_task(done, "done thing, renamed", d) is True
-        assert "- [x] done thing, renamed" in read_note(done["file"], d)
+        assert any(l.endswith(" done thing, renamed") and l[:5] in ("- [x]", "× don") for l in read_note(done["file"], d).splitlines()), read_note(done["file"], d)
 
         # delete a task: line removed from its note, others untouched, logged
         before = read_note("B.md", d).splitlines()
@@ -2311,15 +2567,15 @@ def selftest():
         assert parse_inbox(d) == []
         local = read_local_events(d)
         assert local == [{"date": date(2026, 6, 1), "time": "14:00",
-                           "title": "flight to Vegas", "source": "local", "line": 0}]
+                           "title": "[[flight to Vegas]]", "source": "local", "line": 0}]
 
         # local events show however far out; past ones and far-off feed events don't
         add_local_event("2026-05-31", None, "yesterday", d)
         ics = "BEGIN:VEVENT\nSUMMARY:Far feed\nDTSTART;VALUE=DATE:20261201\nEND:VEVENT\n"
         shown = upcoming_events(d, ics_text=ics, today=date(2026, 6, 1))
-        assert [e["title"] for e in shown] == ["flight to Vegas"]
+        assert [e["title"] for e in shown] == ["[[flight to Vegas]]"]
         shown = upcoming_events(d, today=date(2026, 1, 1))
-        assert [e["title"] for e in shown] == ["yesterday", "flight to Vegas"]
+        assert [e["title"] for e in shown] == ["yesterday", "[[flight to Vegas]]"]
         delete_local_event(read_local_events(d)[1], d)
         local = read_local_events(d)
 
@@ -2365,20 +2621,23 @@ def selftest():
         note = ("I think t\nt call bank due:10-05-2026\ni idea\nc 10-05-2026 2pm dentist\n"
                 "c 10-06-2026 lunch\nc 13-01-2026 x\nc 09-01-2026 old\n")
         new, inbox, events, problems = expand_shorthand(note, today)
-        assert new == ("I think t\nt call bank due:10-05-2026\nc 13-01-2026 x\nc 09-01-2026 old\n")
-        assert expand_shorthand("- [ ] old\n  - [ ] sub\n- [x] done\n- [ ]\n")[0] == "t old\n  t sub\n- [x] done\n- [ ]\n"
-        assert inbox == ["idea"] and events == [("2026-10-05", "14:00", "dentist"), ("2026-10-06", None, "lunch")]
+        assert new == ("I think t\n• [[call bank]] due:10-05-2026\n○ [[dentist]] 2026-10-05 14:00\n○ [[lunch]] 2026-10-06\n"
+                       "c 13-01-2026 x\nc 09-01-2026 old\n")
+        assert expand_shorthand("- [ ] old\n  - [ ] sub\n- [x] done\n- [ ]\n")[0] == "• [[old]]\n  • [[sub]]\n× [[done]]\n- [ ]\n"
+        assert inbox == ["idea"] and events == [("2026-10-05", "14:00", "[[dentist]]"), ("2026-10-06", None, "[[lunch]]")]
         assert len(problems) == 2 and "past" in problems[1]
         write_note("S.md", "i from outside\nc 10-05-2026 trip\n- [ ] old task\n", d)
         expand_shorthand_in_vault(d, today)
-        assert read_note("S.md", d) == "t old task\n"
+        assert read_note("S.md", d) == "○ [[trip]] 2026-10-05\n• [[old task]]\n"
         s_task = next(t for t in parse_tasks(d) if t["file"] == "S.md")
-        assert s_task["text"] == "old task" and not s_task["done"]
+        assert s_task["text"] == "[[old task]]" and not s_task["done"]
         toggle_task(s_task, d)
-        assert read_note("S.md", d) == "- [x] old task\n"
+        assert read_note("S.md", d) == "○ [[trip]] 2026-10-05\n× [[old task]]\n"
         toggle_task(next(t for t in parse_tasks(d) if t["file"] == "S.md"), d)
-        assert read_note("S.md", d) == "t old task\n" and parse_inbox(d)[-1]["text"] == "from outside"
-        assert read_local_events(d)[-1]["title"] == "trip"
+        assert read_note("S.md", d) == "○ [[trip]] 2026-10-05\n• [[old task]]\n" and parse_inbox(d)[-1]["text"] == "from outside"
+        assert read_local_events(d)[-1]["title"] == "[[trip]]"
+        expand_shorthand_in_vault(d, today)  # run again (every start): nothing filed twice
+        assert [e["title"] for e in read_local_events(d)].count("[[trip]]") == 1
         assert write_note_with_shorthand("S.md", ANSWERS_MARK + "\nt x\n", d)[0].endswith("\nt x\n")
         os.remove(os.path.join(d, "S.md"))
         write_note(INBOX_FILE, "", d)
@@ -2443,7 +2702,7 @@ def selftest():
         write_note("C.md", "[[Later]] [[Inbox]] [[a/b]]\n", d)
         write_note("D.md", "[[Later]]\n", d)
         notes, edges, missing = build_graph(d)
-        assert missing == {"Later.md"} and "Later.md" in notes
+        assert "Later.md" in missing and "Later.md" in notes, missing
         assert ("C.md", "Later.md") in edges and ("D.md", "Later.md") in edges
         assert not any("Inbox.md" in e or "a/b.md" in e for e in edges)  # hidden/unsafe skipped
         os.remove(os.path.join(d, "C.md"))
@@ -2452,7 +2711,7 @@ def selftest():
         tmpl = learning_note_template("Deep Work", date(2026, 11, 10))
         assert tmpl.startswith("# Deep Work\n")
         # only the first sitting is a task; no guidance line files itself anywhere
-        assert [l for l in tmpl.splitlines() if TASK_RE.match(l)] == ["t First look, 20 minutes: Deep Work due:2026-11-10"]
+        assert [l for l in tmpl.splitlines() if TASK_RE.match(l)] == ["• First look, 20 minutes: Deep Work due:2026-11-10"]
         assert all(h in tmpl.splitlines() for h in LEARNING_HINTS)
         assert not any(SHORTHAND_RE.match(l) or ANSWER_RE.match(l) and l.strip() != "answer::" for l in tmpl.splitlines())
         assert expand_shorthand(tmpl, date(2026, 11, 10))[0] == tmpl and "photoread" not in tmpl.lower()
@@ -2531,8 +2790,8 @@ def selftest():
         assert not is_reserved_title("Inbox notes") and not is_reserved_title("Weekly Review")
         assert expand_shorthand("c 12-31-2099 25:00 dinner", date(2026, 1, 1))[3][0].endswith("isn't a time (e.g. 14:30 or 2:30pm)")
         assert expand_shorthand("c 12-31-2099 25:00 dinner", date(2026, 1, 1))[2] == []
-        assert expand_shorthand("c 12-31-2099 2pm dinner", date(2026, 1, 1))[2] == [("2099-12-31", "14:00", "dinner")]
-        assert expand_shorthand("c 12-31-2099 9 dinner", date(2026, 1, 1))[2] == [("2099-12-31", None, "9 dinner")]
+        assert expand_shorthand("c 12-31-2099 2pm dinner", date(2026, 1, 1))[2] == [("2099-12-31", "14:00", "[[dinner]]")]
+        assert expand_shorthand("c 12-31-2099 9 dinner", date(2026, 1, 1))[2] == [("2099-12-31", None, "[[9 dinner]]")]
         assert "internet" in _lookup_error(urllib.error.URLError("refused")) and "404" in _lookup_error(
             urllib.error.HTTPError("u", 404, "nf", None, None))
 

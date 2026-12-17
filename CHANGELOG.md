@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.7.0
+- **The bullet journal.** Buttons above the note mark the line the cursor is on, or every selected line:
+  **•** task (Ctrl+1), **○** event (Ctrl+2), **–** note (Ctrl+3), **×** done (Ctrl+4), **>** migrate to tomorrow
+  (Ctrl+5; the old line stays as a record), **<** schedule onto the calendar (Ctrl+6), **\*** priority (Ctrl+7: first
+  in Tasks and Today). One press is one Undo.
+- Each bullet puts what the line is about in `[[ ]]`, so it links to a note of its own: `call the bank fri` becomes
+  `• [[call the bank]] due:` Friday. A time in front, the date, tags, repeats and web links stay outside the brackets.
+- The bar has **• Task**, **○ Event** and **– Note** buttons (Ctrl+1/2/3 while typing there): what's typed is filed at
+  once. Enter still sends it to the Inbox, and the Inbox files with the same three bullets, using a date in the text
+  without asking.
+- An event stays in its note as `○ [[dentist]] 2026-12-19 14:00` and goes on the calendar once.
+- Your notes move over by themselves: `t …` lines become `•`, `- [ ]`/`- [x]` become `•`/`×`, and `c …` lines become
+  `○` events. Typing `t …` and `c …` still works.
+- Published pages leave out task and event lines.
+
 ## 0.6.2
 - A new app icon: your notes linked to a gold hub, in SimpleBrain's warm dark colors. It matches the other Sebayt Labs tools.
 

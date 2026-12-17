@@ -1141,10 +1141,18 @@ class SimpleBrain(QMainWindow):
         row = QHBoxLayout()
         row.addWidget(QLabel("Capture:"))
         self.capture = QLineEdit()
-        self.capture.setPlaceholderText("Find or open anything · type a thought and press Enter · "
-                                        "t call the bank fri · c tomorrow 2pm dentist")
+        self.capture.setPlaceholderText("Find or open anything · type a thought, then • task (Ctrl+1), "
+                                        "○ event (Ctrl+2), – note (Ctrl+3) or Enter for the Inbox")
         self.capture.returnPressed.connect(self.on_capture)
         row.addWidget(self.capture, 1)
+        self.capture_marks = []
+        for n, (mark, word, tip) in enumerate(self.CAPTURE_MARKS, 1):  # the bar's bullets: file it as that, at once
+            b = self._small_button(f"{mark} {word}", lambda m=mark: self.capture_as(m))
+            b.setToolTip(f"{tip} (Ctrl+{n})")
+            row.addWidget(b)
+            self.capture_marks.append(b)
+            QShortcut(QKeySequence(f"Ctrl+{n}"), self.capture, activated=lambda m=mark: self.capture_as(m),
+                      context=Qt.WidgetShortcut)
         # Search as you type: the results float under the bar; Enter opens the highlighted one, and the last
         # row is always "capture this", so a thought still goes to the Inbox the way it always did.
         self.results = QListWidget(self)
@@ -1979,9 +1987,44 @@ class SimpleBrain(QMainWindow):
         else:  # a file or a web search: its own window, beside the notes
             self.open_beside(target)
 
+    CAPTURE_MARKS = ((core.TASK_MARK, "Task", "A task: 'call the bank fri' is due Friday"),
+                     (core.EVENT_MARK, "Event", "On the calendar: 'dentist tomorrow 2pm'"),
+                     (core.NOTE_MARK, "Note", "A note of its own"))
+
+    def capture_as(self, mark):
+        """The bar's bullet buttons: what's typed is filed as a task, an event or a note at once, in [[ ]]."""
+        text = self.capture.text().strip()
+        if not text:
+            self.save_status.setText("Type something in the bar first, then press the button.")
+            self.capture.setFocus()
+            return
+        self.results.hide()
+        if mark == core.TASK_MARK:
+            what, due = core.trailing_date(text)
+            core.add_task(what or text, due if what else None)
+            self.learned("bar_task")
+            self.refresh_tasks()
+            self.save_status.setText(f"Task: {html.escape(what or text)}" + (f" · due {due.strftime('%a %b')} {due.day}" if due and what else ""))
+        elif mark == core.EVENT_MARK:
+            _, event, msg = core.apply_mark(text, core.EVENT_MARK)
+            if not event:  # no date, or a past one: said in the status line, the text stays in the bar to fix
+                self.save_status.setText(f"<span style='color:#ff8a2a'>{html.escape('Give it a date: ' + text + ' fri 2pm' if 'No date' in msg else msg)}</span>")
+                return
+            core.add_local_event_once(*event)
+            self.learned("bar_event")
+            self.refresh_calendar()
+            self.update_today()
+            self.save_status.setText(html.escape(msg))
+        else:
+            name = core.new_thought_note(text)
+            self.refresh_notes_list()
+            self.graph.recompute()
+            self.save_status.setText(f"Note: {html.escape(core.note_title(name))} (in your notes)")
+        self.capture.clear()
+
     def on_capture(self):
-        """The shortest route for each thing: 't call the bank fri' is a task at once, 'c tomorrow 2pm dentist'
-        an event at once; anything else (or 'i …') waits in the Inbox to be decided later."""
+        """Enter: a thought waits in the Inbox to be decided later. The bullet buttons beside the bar (capture_as)
+        file it at once; the older 't call the bank fri' and 'c tomorrow 2pm dentist' still work the same way."""
         text = self.capture.text().strip()
         if not text:
             return
@@ -1999,13 +2042,13 @@ class SimpleBrain(QMainWindow):
                 self.save_status.setText(f"<span style='color:#ff8a2a'>{html.escape(problems[0] if problems else 'Not an event')}</span>")
                 return
             for d, t, title in events:
-                core.add_local_event(d, t, title)
+                core.add_local_event_once(d, t, title)
             self.learned("bar_event")
             self.capture.clear()
             self.refresh_calendar()
             self.update_today()
             d = core.parse_date(events[0][0])
-            self.save_status.setText(f"On the calendar: {html.escape(events[0][2])} · {d.strftime('%a %b')} {d.day}"
+            self.save_status.setText(f"On the calendar: {html.escape(core.plain_links(events[0][2]))} · {d.strftime('%a %b')} {d.day}"
                                      + (f" {events[0][1]}" if events[0][1] else ""))
             return
         core.add_inbox_item(text[2:].strip() if text.startswith("i ") else text)
@@ -2125,7 +2168,7 @@ class SimpleBrain(QMainWindow):
         dlg.exec()
 
     # -- guided tour --
-    TOUR_VERSION = "0.5"  # a tour that changes this is shown once more after the update
+    TOUR_VERSION = "0.7"  # a tour that changes this is shown once more after the update
 
     PRACTICE_TASK = "Practice from the tutorial: tick me"
 
@@ -2141,7 +2184,7 @@ class SimpleBrain(QMainWindow):
 
         def practice():
             if not any(t["text"].strip() == self.PRACTICE_TASK and not t["done"] for t in core.parse_tasks()):
-                core.add_task(self.PRACTICE_TASK)
+                core.add_task(self.PRACTICE_TASK, link=False)
             self.refresh_tasks()
 
         def away_from_home():
@@ -2159,15 +2202,15 @@ class SimpleBrain(QMainWindow):
              [self.capture], "click the bar, type <b>i</b>, a space and something you want to remember "
              "(like <b>i ask the library about my hold</b>), then press <b>Enter</b>.",
              {"start": inbox, "check": lambda n: inbox() > n, "focus": self.capture}),
-            ("The Inbox: decide later", "What you typed is here. When you have a minute, file each thing: "
-             "a Task (something to do), an Event (a date on the calendar) or a Thought/Note (to keep).",
-             lambda: panel(0), "under what you just typed, click <b>Task</b>. It asks for a due date: type <b>fri</b> "
-             "(or leave it blank) and click <b>OK</b>.",
+            ("The Inbox: decide later", "What you typed is here. When you have a minute, file each thing with one "
+             "bullet: • a task (something to do), ○ an event (a date on the calendar) or – a note (to keep).",
+             lambda: panel(0), "under what you just typed, click <b>• Task</b>. A day at the end of it (like "
+             "<b>fri</b>) becomes its due date.",
              {"start": inbox, "check": lambda n: inbox() < n}),
-            ("A task in one line", "Skip the Inbox when you already know it's a task: start the line with <b>t</b>. "
-             "Write the day the way you'd say it: today, tomorrow, fri, next mon, nov 5, in 3 days.",
-             [self.capture], "type <b>t</b>, a space, something you need to do and a day, like "
-             "<b>t return library books sat</b>, then press <b>Enter</b>.",
+            ("A task in one line", "Skip the Inbox when you already know it's a task: type it, then press "
+             "<b>• Task</b> (or Ctrl+1). Write the day the way you'd say it: today, tomorrow, fri, next mon, nov 5, in 3 days.",
+             lambda: [self.capture, self.capture_marks[0]], "type something you need to do and a day, like "
+             "<b>return library books sat</b>, then press <b>• Task</b>.",
              {"start": tasks, "check": lambda n: tasks() > n, "focus": self.capture}),
             ("Tasks: tick it when it's done", "Every task from every note, by date: overdue, today, upcoming. "
              "Ticking one marks it done in its note. If too much is due today, Spread out moves the extras.",
@@ -2175,10 +2218,10 @@ class SimpleBrain(QMainWindow):
              {"start": practice, "check": lambda _: not any(t["text"].strip() == self.PRACTICE_TASK and not t["done"]
                                                              for t in core.parse_tasks()),
               "done": lambda _: self.remove_practice_task()}),
-            ("An event in one line", "Start the line with <b>c</b> to put it on the calendar: the day, an optional "
-             "time, then what it is.",
-             [self.capture], "type <b>c tomorrow 2pm coffee with a friend</b> (or something you really have coming up) "
-             "and press <b>Enter</b>.",
+            ("An event in one line", "Type what it is, the day and an optional time, then press <b>○ Event</b> "
+             "(or Ctrl+2) to put it on the calendar.",
+             lambda: [self.capture, self.capture_marks[1]], "type <b>coffee with a friend tomorrow 2pm</b> (or something "
+             "you really have coming up) and press <b>○ Event</b>.",
              {"start": cal, "check": lambda old: cal() != old, "focus": self.capture}),
             ("Your notes", "Every note you have, in one list. Click one to open it. Hover a note for the pencil "
              "(rename) and the × (to the trash, never gone for good). Home explains everything in short lines.",
@@ -2198,6 +2241,13 @@ class SimpleBrain(QMainWindow):
              "ideas: type two square brackets and a few letters of another note's name.",
              [self.editor], "click at the end of the note, type <b>[[Ho</b> and press <b>Enter</b> to pick Home.",
              {"start": lambda: len(core.parse_links(text())), "check": lambda n: len(core.parse_links(text())) > n,
+              "focus": self.editor}),
+            ("Bullets: the bullet journal", "The buttons above the note mark the line the cursor is on (or every "
+             "selected line): • task, ○ event, – note, × done, > on to tomorrow, < onto the calendar, * priority. "
+             "Each one puts what the line is about in [[ ]], so it links to a note of its own.",
+             lambda: [self.editor] + self.mark_buttons, "write a line like <b>call the dentist fri</b>, keep the cursor "
+             "on it and press <b>• Task</b> (Ctrl+1).",
+             {"start": lambda: len(task_lines(text())), "check": lambda n: len(task_lines(text())) > n,
               "focus": self.editor}),
             ("Under the note", "The links in this note, notes that link here, files, notes that mention it without "
              "a link (one click links them) and related notes.",
@@ -2290,6 +2340,50 @@ class SimpleBrain(QMainWindow):
         self.open_note(filename)
 
     # -- editor --
+    EDITOR_MARKS = ((core.TASK_MARK, "Task", "Something to do; a date at the end is its due date."),
+                    (core.EVENT_MARK, "Event", "Something that happens: with a date (fri 2pm) it goes on the calendar."),
+                    (core.NOTE_MARK, "Note", "Something to remember."),
+                    (core.DONE_MARK, "Done", "Done (press again to open it back up)."),
+                    (core.MIGRATED_MARK, "Tomorrow", "Migrate: not today, so it moves to tomorrow."),
+                    (core.SCHEDULED_MARK, "Calendar", "Schedule: onto the calendar on its date."),
+                    (core.PRIORITY_MARK, "Priority", "Priority on or off: it comes first in Tasks and Today."))
+
+    def mark_lines(self, mark):
+        """One bullet-journal button on the cursor's line, or on every line of the selection (one Undo)."""
+        if self.current_note is None:
+            return
+        doc, cur = self.editor.document(), self.editor.textCursor()
+        first = doc.findBlock(cur.selectionStart())
+        last = doc.findBlock(max(cur.selectionStart(), cur.selectionEnd() - (1 if cur.hasSelection() else 0)))
+        old, b = [], first
+        while b.isValid():
+            old.append(b.text())
+            if b == last:
+                break
+            b = b.next()
+        new, events, said = [], [], ""
+        for line in old:
+            lines, event, msg = core.apply_mark(line, mark)
+            new += lines
+            events += [event] if event else []
+            said = msg or said
+        if new != old:
+            edit = QTextCursor(doc)
+            edit.setPosition(first.position())
+            edit.setPosition(last.position() + last.length() - 1, QTextCursor.KeepAnchor)
+            edit.beginEditBlock()
+            edit.insertText("\n".join(new))
+            edit.endEditBlock()
+            if len(old) == 1:  # the cursor goes to the end of what it marked, ready for the next line
+                self.editor.setTextCursor(edit)
+        for event in events:
+            core.add_local_event_once(*event)
+        if events:
+            self.refresh_calendar()
+        self.learned("bullet")
+        self.save_status.setText(html.escape(said) if said else
+                                 f"Marked {len(old)} line{'s' if len(old) > 1 else ''} {mark}" if new != old else "")
+
     def build_editor(self):
         box = QWidget()
         lay = QVBoxLayout(box)
@@ -2305,6 +2399,19 @@ class SimpleBrain(QMainWindow):
         self.library_box.hide()
         lay.addWidget(self.library_box)
         self.editor = QPlainTextEdit()
+        # The bullet journal: a button (or Ctrl+1…7) marks the line the cursor is on, or every selected line.
+        marks = QHBoxLayout()
+        marks.setContentsMargins(0, 0, 0, 0)
+        self.mark_buttons = []
+        for n, (mark, word, tip) in enumerate(self.EDITOR_MARKS, 1):
+            b = self._small_button(f"{mark} {word}", lambda m=mark: self.mark_lines(m))
+            b.setToolTip(f"{tip} Puts what the line is about in [[ ]]. (Ctrl+{n})")
+            marks.addWidget(b)
+            self.mark_buttons.append(b)
+            QShortcut(QKeySequence(f"Ctrl+{n}"), self.editor, activated=lambda m=mark: self.mark_lines(m),
+                      context=Qt.WidgetShortcut)
+        marks.addStretch(1)
+        lay.addLayout(marks)
         lay.addWidget(self.editor, 1)
         # Typing [[ offers your notes' titles (simplebrain_links.complete); Enter or Tab puts one in.
         self.link_popup = QListWidget(self)
@@ -3123,7 +3230,7 @@ class SimpleBrain(QMainWindow):
     # -- inbox --
     def build_inbox(self):
         self.inbox_list = QListWidget()
-        return (*panel_head("Inbox", hint="Everything you capture lands here. File it as a Task, Event or Note."),
+        return (*panel_head("Inbox", hint="Everything you capture lands here. File it with one bullet: • task, ○ event or – note."),
                 None, self.inbox_list)
 
     def refresh_inbox(self):
@@ -3144,8 +3251,8 @@ class SimpleBrain(QMainWindow):
             col.addLayout(top)
             row = QHBoxLayout()
             row.addWidget(QLabel("File as:"))
-            for label, handler in (("Task", self.on_classify_task), ("Event", self.on_classify_event),
-                                   ("Thought/Note", self.on_classify_note)):
+            for label, handler in ((f"{core.TASK_MARK} Task", self.on_classify_task), (f"{core.EVENT_MARK} Event", self.on_classify_event),
+                                   (f"{core.NOTE_MARK} Note", self.on_classify_note)):
                 row.addWidget(self._small_button(label, lambda h=handler, it=item: h(it)))
             row.addStretch(1)
             col.addLayout(row)
@@ -3170,18 +3277,20 @@ class SimpleBrain(QMainWindow):
         self.refresh_inbox()
 
     def on_classify_task(self, item):
-        due = self.ask_text("Due date (optional)", "fri, tomorrow, nov 5 or MM-DD-YYYY; blank for none")
-        if due is None:
-            return
-        due = due.strip()
-        if due and not (due := self.read_date(due, "item stays in Inbox, nothing was lost.")):
-            return
-        if core.classify_as_task(item, due.isoformat() if due else None) is False:
+        """One click: a task, due on the date at the end of the text if there is one ('call the bank fri')."""
+        if core.classify_as_task(item, None) is False:
             self.show_error(self.STALE_MSG)
         self.refresh_inbox()
         self.refresh_tasks()
 
     def on_classify_event(self, item):
+        d, t, _ = core.event_parts(item["text"])
+        if d and d >= date.today():  # 'dentist fri 2pm': the date is in it already, so no questions
+            if core.classify_as_event(item, d.isoformat(), t) is False:
+                self.show_error(self.STALE_MSG)
+            self.refresh_inbox()
+            self.refresh_calendar()
+            return
         d = self.ask_text("Event date", "fri, tomorrow, nov 5 or MM-DD-YYYY")
         if not d or not d.strip():
             return
@@ -3215,9 +3324,8 @@ class SimpleBrain(QMainWindow):
                                       "days this week (never a shift day, never more than three a day).")
         self.spread_button.hide()
         return (*panel_head("Tasks", self.spread_button, self._button("Refresh", self.refresh_tasks),
-                            hint="Every line starting 't ' in your notes. "
-                                 "Add due:MM-DD-YYYY to give it a date. 'i …' sends a line to the Inbox, "
-                                 "'c MM-DD-YYYY [time] title' to the Calendar."),
+                            hint="Every • line in your notes (* ones first). A date at the end when you press • "
+                                 "is its due date (or write due:MM-DD-YYYY). 'i …' sends a line to the Inbox."),
                 None, self.tasks_list)
 
     TASK_ROWS = 40  # per group: enough to see what's coming, few enough to redraw at once
@@ -3255,7 +3363,7 @@ class SimpleBrain(QMainWindow):
             head.setFlags(Qt.ItemIsEnabled)  # not selectable, but not greyed out
             lst.addItem(head)
             for t in buckets[bucket]:
-                li = QListWidgetItem(f"{core.due_for_display(t['text'])}   · " +
+                li = QListWidgetItem(("* " if t.get("priority") else "") + f"{core.plain_links(core.due_for_display(t['text']))}   · " +
                                      ("from the plan" if t.get("plan") else core.note_title(t["file"])))
                 li.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsUserCheckable)
                 li.setCheckState(Qt.Unchecked)
@@ -3539,7 +3647,7 @@ class SimpleBrain(QMainWindow):
             w = QWidget()
             row = QHBoxLayout(w)
             row.setContentsMargins(4, 0, 4, 0)
-            lbl = QLabel(f"[{tag}] {when} — {e['title']}")
+            lbl = QLabel(f"[{tag}] {when} — {core.plain_links(e['title'])}")
             lbl.setWordWrap(False)  # one line per event: wrapped text spilled over the next row (its full title: hover)
             lbl.setToolTip(e["title"])
             lbl.setSizePolicy(QSizePolicy.Ignored, lbl.sizePolicy().verticalPolicy())

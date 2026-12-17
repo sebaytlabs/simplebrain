@@ -216,7 +216,7 @@ class CalendarWindow(QDialog):
             self.list.addItem(head)
             todays = [e for e in self.events if e["date"] == d]
             for e in todays:
-                it = QListWidgetItem(f"   {span(e)}   {e['title']}" + (f"  ·  {e['location']}" if e.get("location") else "")
+                it = QListWidgetItem(f"   {span(e)}   {core.plain_links(e['title'])}" + (f"  ·  {e['location']}" if e.get("location") else "")
                                      + ("  ↻" if e.get("repeats") else ""))
                 it.setData(Qt.UserRole, e)
                 self.list.addItem(it)
@@ -238,7 +238,7 @@ class CalendarWindow(QDialog):
         if not e:
             self.detail.setText("")
             return
-        bits = [f"<b>{html.escape(e['title'])}</b>", f"{e['date']:%A, %B} {e['date'].day} · {span(e)}"]
+        bits = [f"<b>{html.escape(core.plain_links(e['title']))}</b>", f"{e['date']:%A, %B} {e['date'].day} · {span(e)}"]
         if e.get("location"):
             bits.append(html.escape(e["location"]))
         if e.get("notes"):

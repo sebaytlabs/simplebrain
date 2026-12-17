@@ -94,3 +94,6 @@ you can do outside the program; it's listed so nothing is forgotten.
 - [ ] Upload SimpleBrain.zip from the newest release to the Shopify product (yours: Shopify has no upload API for digital files)
 - [ ] Paste the Shopify client secret into File > Website (yours)
 - [ ] The calls, accounts and paperwork in your own starter notes (yours: there as dated tasks)
+- [x] Bullet journal: • task, ○ event, – note, × done, > migrate, < schedule, * priority buttons (Ctrl+1…7) on the line or selection. proof: simplebrain_core.py :: def apply_mark
+- [x] Each bullet puts what the line is about in [[ ]], dates and tags outside. proof: simplebrain_core.py :: def bullet_link
+- [x] The bar's • ○ – buttons file what's typed at once; old t/c lines become bullets on save. proof: simplebrain_app.py :: def capture_as

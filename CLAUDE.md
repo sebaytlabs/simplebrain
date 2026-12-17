@@ -35,6 +35,7 @@ one-letter tasks/inbox/calendar. PySide6 desktop app for Windows, Mac and Linux 
 - `backup-vault.sh`: one-way backup of the vault to the Backup drive, keeping old versions.
 
 ## Commands
+- Run tests with no display (`env -u DISPLAY -u WAYLAND_DISPLAY`): with one, the desk selftest pops a real window and moves it.
 - Run with live restart: `./dev.sh`
 - Test everything: `python tools/supervise.py` (expect `supervise OK`); speed: `QT_QPA_PLATFORM=offscreen python tests/stress.py`.
 - Test one module: `python simplebrain_core.py`, `python simplebrain_ics.py`, `python simplebrain_sync.py`, `python simplebrain_publish.py`, `python simplebrain_desk.py`, `python simplebrain_today.py`, `python simplebrain_find.py`, `python simplebrain_habits.py`, `python simplebrain_update.py`, then `QT_QPA_PLATFORM=offscreen python tests/test_app.py`
@@ -55,6 +56,10 @@ one-letter tasks/inbox/calendar. PySide6 desktop app for Windows, Mac and Linux 
   one-minute tick (a title read off the UI thread) is the exception; the Drop folder is watched by the system, not polled.
 - Lists that can hold thousands of rows use plain items plus `RowButtons`, never a widget per row (that froze the window).
 - Settings lines are read through `core.settings_text` (Home + a Settings note), never Home alone.
+- Tasks and events are bullet-journal lines (`core.TASK_RE`, `apply_mark`, `bullet_link`): `•` task, `×` done, `○` event,
+  `–` note, `>` migrated, `<` scheduled, `* ` priority. The buttons put what the line is about in `[[ ]]`. A `○`/`<` line
+  with a YYYY-MM-DD date is already on the Calendar and is never filed again. `t`/`c`/`- [ ]` still parse and become
+  bullets on save. Show task and event text in lists through `core.plain_links`.
 - A new feature gets a line in `CHECKLIST.md` with a `proof:` and, if it needs pointing out, a *Learn one thing* step
   (`simplebrain_today.LEARN`) or a tour step.
 
@@ -64,3 +69,10 @@ one-letter tasks/inbox/calendar. PySide6 desktop app for Windows, Mac and Linux 
 
 ## Notes
 - The GitHub repo is public (since 2026-11-10, so installed copies can self-update); the README install link points to the Sebayt Labs store product page.
+
+## Decisions
+| Date | Decision | Why |
+| --- | --- | --- |
+| 2026-12-17 | Bullet journal replaces `t`/`c` lines; buttons wrap the line's subject in `[[ ]]` (0.7.0) | User asked for quick BuJo buttons that also link |
+| 2026-12-17 | No daily/monthly/future logs | Today and Calendar already cover them; two systems would compete |
+| 2026-12-17 | 0.7.0 built locally only, not pushed | A push to main publishes a release to every installed copy: the user decides that |

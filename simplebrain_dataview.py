@@ -161,8 +161,8 @@ def task_rows(n, text):
         m = core.TASK_RE.match(line)
         if not m:
             continue
-        status = (m.group(3) or " ") if m.group(2).startswith("-") else " "
-        body = m.group(4)
+        status = "x" if core.task_done(m) else " "
+        body = m.group(5)
         due = core.DUE_RE.search(body)
         out.append({"text": body, "status": status, "completed": status.lower() == "x", "checked": status != " ",
                     "line": i, "path": n, "due": core.parse_date(due.group(1)) if due else None,

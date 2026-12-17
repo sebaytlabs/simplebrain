@@ -39,7 +39,7 @@ def things(vault=None, today=None, limit=MAX_THINGS):
     vault = vault or core.VAULT
     b = core.bucket_tasks([t for t in core.parse_tasks(vault) if MARK not in core.read_note(t["file"], vault)], today)
     up = sorted(b["Upcoming"], key=lambda t: t["due"])
-    out = sorted(b["Overdue"], key=lambda t: t["due"]) + b["Today"] + up
+    out = sorted(sorted(b["Overdue"], key=lambda t: t["due"]) + b["Today"], key=lambda t: not t.get("priority")) + up
     return out[:limit] if limit else out
 
 
@@ -475,9 +475,11 @@ def fresh_in_watched(vault=None, now=None, days=2, n=5):
 # ---------- learn one thing: a single next step, gone once you've done it ----------
 
 LEARN = (  # (what SimpleBrain notices, the step): in the order that pays off fastest
-    ("bar_task", "In the bar at the top, type `t call mom fri` and press Enter: a task, due Friday, in one line."),
+    ("bar_task", "In the bar at the top, type `call mom fri` and press the • button (or Ctrl+1): a task, due Friday."),
     ("tick", "Tick a task in the Tasks list when it's done: it's checked off in its note too."),
-    ("bar_event", "Type `c tomorrow 2pm coffee with Dad` in the top bar: it's on the calendar at once."),
+    ("bar_event", "Type `coffee with Dad tomorrow 2pm` in the top bar and press ○ (or Ctrl+2): it's on the calendar at once."),
+    ("bullet", "In any note, put the cursor on a line and press • Task (Ctrl+1): it's a task, and what it's about links to "
+               "a note of its own. × Done (Ctrl+4) ticks it, > Tomorrow (Ctrl+5) moves it to tomorrow."),
     ("link_complete", "In any note type two square brackets and a few letters of another note's name, then Enter."),
     ("drop", "Drag a file from your Downloads onto this window: it's filed into the project it belongs to and linked."),
     ("money", "Click Money at the top: write your cash and one paycheck, and watch how far it lasts."),
@@ -732,6 +734,10 @@ def selftest():
         core.write_note("Python.md", "# Python\n\nt Module 1, see [[Edube]] due:2026-11-04\n- [x] done thing\n", v)
         core.write_note("Edube.md", "# Edube\nfile:: https-not-a-file.pdf\n", v)
         core.write_note("Someday.md", "t no date at all\n", v)
+        pv = os.path.join(v, "prio")  # a * task comes first among what's due, ahead of older ones
+        core.ensure_vault(pv)
+        core.write_note("P.md", "• [[old]] due:2026-10-01\n* • [[first]] due:2026-11-02\n• [[later]] due:2026-11-20\n", pv)
+        assert [core.plain_links(t["text"]).split(" due")[0] for t in things(pv, date(2026, 11, 2))] == ["first", "old", "later"]
         core.add_local_event("2026-11-02", "08:00", "Call Riverside [[Riverside]]", v)
         core.add_local_event("2026-11-03", None, "Cafe orientation", v)
         now = datetime(2026, 11, 2, 7, 30)
@@ -830,7 +836,7 @@ def selftest():
         assert "Yesterday: 1 of 3 done · 4 tasks ticked" in text and "Focused" not in text
         assert "Call the lender about the truck loans" in " ".join(open_texts(v, date(2026, 11, 2)))
         # learning one thing at a time: the first step not done yet, gone once done (noticed or found in the notes)
-        assert next_step(set())[:2] == (1, len(LEARN)) and "t call mom fri" in next_step(set())[2]
+        assert next_step(set())[:2] == (1, len(LEARN)) and "call mom fri" in next_step(set())[2]
         assert next_step({k for k, _ in LEARN}) is None
         assert next_step({"bar_task"})[0] == 2
         quiet2 = tempfile.mkdtemp()

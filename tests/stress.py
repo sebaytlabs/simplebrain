@@ -64,6 +64,8 @@ def main():
     from PySide6.QtWidgets import QApplication
     app = QApplication([])
     core.save_settings({"tour_done": "yes", "recommendations": "off"})
+    # the vault is written in the older 't …' form: the first start after the update makes it bullets, once
+    timed("one-time move to bullets (3,000 notes, first start after the update)", core.expand_shorthand_in_vault, 20.0)
     w = timed("start-up", lambda: A.SimpleBrain(), 6.0)
     w.resize(1500, 950)
     w.show()

@@ -181,10 +181,11 @@ def md_to_html(text, link_for):
 
 
 def strip_private(text):
-    """Lines that only make sense inside the app: tasks, the inbox/calendar shorthand, and the Learning Note's own
-    guidance lines (word for word, so a reader's page shows the notes and not how to take them)."""
-    return "\n".join(l for l in text.split("\n") if not re.match(r"\s*([tic]\s+\S|file::)", l)
-                     and l.strip() not in core.LEARNING_HINTS)
+    """Lines that only make sense inside the app: tasks and events (bullets, or the older shorthand), migrated and
+    scheduled records, and the Learning Note's own guidance lines (word for word, so a reader's page shows the notes
+    and not how to take them). A – note line and an ordinary > quote are kept."""
+    return "\n".join(l for l in text.split("\n") if not re.match(r"\s*([tic]\s+\S|file::|(\*\s*)?[•×○<]|>\s*\[\[)", l)
+                     and not core.TASK_RE.match(l) and l.strip() not in core.LEARNING_HINTS)
 
 
 def graphql(shop_cfg, query, variables, opener=urllib.request.urlopen):
@@ -420,6 +421,7 @@ def selftest():
     assert strip_private("keep\nt call bank due:10-01-2026\ni idea\nc 10-05-2026 meet\nthe cat") == "keep\nthe cat"
     book = strip_private(core.learning_note_template("Deep Work").replace("answer::\n", "answer:: (my own words)\n", 1))
     assert not any(h in book for h in core.LEARNING_HINTS) and "First look" not in book  # the notes only
+    assert strip_private("• [[a]]\n× [[b]]\n○ [[c]] 2099-01-01\n> [[d]] due:x\n< [[e]] 2099-01-01\n– kept\n> a quote") == "– kept\n> a quote"
     assert "## Your Initial Purpose::" in book and "answer:: (my own words)" in book and "(my own line)" in strip_private("(my own line)")
     calls, store = [], {}
 

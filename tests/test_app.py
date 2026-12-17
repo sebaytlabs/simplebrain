@@ -73,7 +73,7 @@ w.editor.moveCursor(QTextCursor.End)
 w.on_cite_found(["Clear, J. (2018). *Atomic Habits*. Avery."], "")  # one match goes straight in at the cursor
 assert w.editor.toPlainText().endswith("*Atomic Habits*. Avery.")
 w.open_note("Home.md")  # switching notes saves the previous one
-assert "\nt ship it due:2020-01-01" in core.read_note("Project X.md")  # old format converted on save
+assert "\n• [[ship it]] due:2020-01-01" in core.read_note("Project X.md")  # old format: a bullet, in [[ ]], on save
 app.processEvents()  # the save refreshes Tasks on its own, no Refresh click
 assert w.tasks_list.count() >= 2
 # ticking a task: light rows, so a big vault never freezes the window (it took seconds per click before)
@@ -90,7 +90,7 @@ assert [b.text() for b in w.task_buttons.buttons()] == ["Edit", "Delete"] and w.
 which = row.data(Qt.UserRole)["text"]
 row.setCheckState(Qt.Checked)
 app.processEvents()
-assert "- [x] " + which in core.read_note("Many.md")
+assert "× " + which in core.read_note("Many.md")
 os.remove(os.path.join(core.VAULT, "Many.md"))
 w.refresh_tasks()
 w.refresh_dataview()
@@ -152,14 +152,14 @@ w._err = None
 w.open_note("Project X.md")
 t = [t for t in core.parse_tasks() if not t["done"]][0]
 w.on_task_toggle(t)
-assert "[x]" in w.editor.toPlainText()  # editor reloads, won't overwrite the toggle
+assert "× [[ship it]]" in w.editor.toPlainText()  # editor reloads, won't overwrite the toggle
 # edit buttons: inbox item, then a task in the open note (editor must reload)
 w.ask_text = lambda *_a: "buy oat milk"
 w.on_edit_inbox(core.parse_inbox()[0])
 assert core.parse_inbox()[0]["text"] == "buy oat milk"
 w.ask_text = lambda *_a: "ship it v2 due:02-03-2020"  # typed US order, stored YYYY-MM-DD
 w.on_edit_task(t)
-assert "- [x] ship it v2 due:2020-02-03" in w.editor.toPlainText()
+assert "× ship it v2 due:2020-02-03" in w.editor.toPlainText()
 w.ask_text = lambda *_a: "bad date due:13-01-2020"
 w.on_edit_task([t for t in core.parse_tasks() if t["file"] == "Project X.md"][0])
 assert "isn't a date" in w._err and "bad date" not in core.read_note("Project X.md")
@@ -267,10 +267,55 @@ assert "ship it" not in w.editor.toPlainText() and "ship it" not in core.read_no
 # shorthand: t/i/c lines expand on save; a bad c line stays and is reported
 w.editor.setPlainText("t pay rent\ni someday idea\nc 01-02-2099 9am trip\nc nope x\n")
 w.save_current()
-assert w.editor.toPlainText() == "t pay rent\nc nope x\n" == core.read_note("Project X.md")
+assert w.editor.toPlainText() == "• [[pay rent]]\n○ [[trip]] 2099-01-02 09:00\nc nope x\n" == core.read_note("Project X.md")
 assert core.parse_inbox()[-1]["text"] == "someday idea"
-assert "- 2099-01-02 09:00 trip" in core.read_note(core.CALENDAR_FILE)
+assert "- 2099-01-02 09:00 [[trip]]" in core.read_note(core.CALENDAR_FILE)
 assert "nope" in w.save_status.text()
+# the bullet journal buttons: the cursor's line, or every selected line, in one Undo
+assert [b.text()[0] for b in w.mark_buttons] == list("•○–×><*") and [b.text()[0] for b in w.capture_marks] == list("•○–")
+w.editor.setPlainText("call the plumber tomorrow\nbuy paint\n")
+cur = w.editor.textCursor()
+cur.setPosition(3)
+w.editor.setTextCursor(cur)
+w.mark_lines(core.TASK_MARK)
+tomorrow = (A.date.today() + _td0(days=1)).isoformat()
+assert w.editor.toPlainText() == f"• [[call the plumber]] due:{tomorrow}\nbuy paint\n"
+w.editor.selectAll()
+w.mark_lines(core.PRIORITY_MARK)
+assert w.editor.toPlainText() == f"* • [[call the plumber]] due:{tomorrow}\n* • [[buy paint]]\n"
+w.editor.undo()  # one press is one Undo
+assert w.editor.toPlainText() == f"• [[call the plumber]] due:{tomorrow}\nbuy paint\n"
+cur = w.editor.textCursor()
+cur.setPosition(0)
+w.editor.setTextCursor(cur)
+w.mark_lines(core.MIGRATED_MARK)
+day_after = (A.date.today() + _td0(days=1)).isoformat()
+assert w.editor.toPlainText().startswith(f"> [[call the plumber]] due:{tomorrow}\n• [[call the plumber]] due:{day_after}\n")
+w.editor.setPlainText("dentist 01-05-2099 2pm\n")
+w.mark_lines(core.EVENT_MARK)
+w.mark_lines(core.EVENT_MARK)  # twice: on the calendar once
+assert w.editor.toPlainText() == "○ [[dentist]] 2099-01-05 14:00\n"
+assert core.read_note(core.CALENDAR_FILE).count("- 2099-01-05 14:00 [[dentist]]") == 1
+w.save_current()
+assert core.expand_shorthand(w.editor.toPlainText())[0] == w.editor.toPlainText()  # marked lines autosave as they are
+# the bar's buttons file what's typed at once
+w.capture.setText("return books sat")
+w.capture_as(core.TASK_MARK)
+assert any(core.plain_links(t["text"]) .startswith("return books") and t["due"] and t["due"].weekday() == 5 for t in core.parse_tasks())
+assert w.capture.text() == ""
+w.capture.setText("lunch with Sam 01-06-2099 noon")
+w.capture_as(core.EVENT_MARK)
+assert "lunch with Sam" in core.read_note(core.CALENDAR_FILE) or w.capture.text()  # 'noon' isn't a time: the title keeps it
+w.capture.setText("lunch with Sam 01-06-2099 12pm")
+w.capture_as(core.EVENT_MARK)
+assert "- 2099-01-06 12:00 [[lunch with Sam]]" in core.read_note(core.CALENDAR_FILE)
+w.capture.setText("no date here")
+w.capture_as(core.EVENT_MARK)
+assert w.capture.text() == "no date here" and "date" in w.save_status.text()  # kept to fix
+w.capture.setText("bus is faster on sundays")
+w.capture_as(core.NOTE_MARK)
+assert os.path.exists(os.path.join(core.VAULT, "bus is faster on sundays.md"))
+w.open_note("Project X.md")
 # notes folder: an always-visible button; switching moves every panel and can copy the notes over
 assert w.folder_label.isVisible() and w.folder_label.toolTip() == core.VAULT
 btn = [b for b in w.findChildren(A.QPushButton) if b.text() == "Change notes folder…"]
@@ -493,20 +538,20 @@ w.capture.setText("t buy stamps")
 w.run_search()
 assert not w.results.isVisible()
 w.on_capture()  # the shortest route: a task at once, no Inbox detour; a date said the way you'd say it
-assert any(t["text"] == "buy stamps" for t in core.parse_tasks()) and w.capture.text() == ""
+assert any(t["text"] == "[[buy stamps]]" for t in core.parse_tasks()) and w.capture.text() == ""
 assert "bar_task" in core.load_settings()["learned"]  # Learn one thing moves on by itself
 assert A.today_note.next_step(A.today_note.learned())[2] != A.today_note.LEARN[0][1]
 w.capture.setText("t call the bank tomorrow")
 w.on_capture()
 due = A.date.today() + _td0(days=1)
-assert any(t["text"] == f"call the bank due:{due.isoformat()}" for t in core.parse_tasks())
+assert any(t["text"] == f"[[call the bank]] due:{due.isoformat()}" for t in core.parse_tasks())
 w.capture.setText("c tomorrow 2pm dentist")
 w.on_capture()
-assert any(e["title"] == "dentist" and e["time"] == "14:00" and e["date"] == due for e in core.read_local_events())
+assert any(e["title"] == "[[dentist]]" and e["time"] == "14:00" and e["date"] == due for e in core.read_local_events())
 assert "On the calendar: dentist" in w.save_status.text()
 w.capture.setText("c nonsense here")  # a bad event line: said in the status line, kept in the bar to fix
 w.on_capture()
-assert w.capture.text() == "c nonsense here" and "write it as c" in w.save_status.text()
+assert w.capture.text() == "c nonsense here" and "write it as ○" in w.save_status.text()
 w.capture.setText("i maybe learn piano")
 w.on_capture()
 assert any(i["text"] == "maybe learn piano" for i in core.parse_inbox())
@@ -720,17 +765,22 @@ def bar(line):
     w.on_capture()
 do(lambda: bar("i tutorial thought"))
 do(lambda: (core.classify_as_task(core.parse_inbox()[-1], None), w.refresh_inbox()))
-do(lambda: bar("t tutorial task sat"))
+do(lambda: (w.capture.setText("tutorial task sat"), w.capture_as(core.TASK_MARK)))
 practice_ = next(x for x in core.parse_tasks() if x["text"].strip() == w.PRACTICE_TASK)
 do(lambda: w.on_task_toggle(practice_))
 assert not any(x["text"].strip() == w.PRACTICE_TASK for x in core.parse_tasks())  # ticked, then gone
-do(lambda: bar("c tomorrow 2pm tutorial coffee"))
+do(lambda: (w.capture.setText("tutorial coffee tomorrow 2pm"), w.capture_as(core.EVENT_MARK)))
 assert w.current_note != "Home.md"  # the notes step starts somewhere else, so clicking Home is a real step
 do(lambda: w.open_note("Home.md"))
 do(lambda: w.create_note("Tutorial Book", content=core.learning_note_template("Tutorial Book")))
 assert t.step_widgets() == [w.library_box]
 do(lambda: w.library_box.setChecked(True))
 do(lambda: w.editor.appendPlainText("[[Home]]"))
+def bullet():
+    w.editor.appendPlainText("call the dentist fri")
+    w.editor.moveCursor(QTextCursor.End)
+    w.mark_lines(core.TASK_MARK)
+do(bullet)
 do(lambda: w.open_note("Home.md"))
 do(lambda: w.open_note("Tutorial Book.md"))
 while t.i < len(t.steps) - 1:
@@ -969,7 +1019,7 @@ tasks = next(v for v in views if isinstance(v, A.QListWidget))
 assert tasks.count() == 1 and "draft plan" in tasks.item(0).text()
 tasks.item(0).setCheckState(Qt.Checked)  # ticked under the query: written into its own note
 app.processEvents()
-assert "- [x] draft plan" in core.read_note("Proj A.md")
+assert "× draft plan" in core.read_note("Proj A.md")
 w.open_note("Home.md")
 assert not w.query_box.isVisible()
 for f in ("Proj A.md", "Proj B.md", "Dash.md"):
@@ -991,7 +1041,7 @@ assert w.task_buttons.buttons() == []  # changed in its workbook, not here
 plan_row.setCheckState(Qt.Checked)
 app.processEvents()
 assert A.today_note.plan_items(os.path.join(pdir2, "plan.xlsx")) == []  # done, without touching the workbook
-assert "- [x] Phone Screen Time" in core.read_note("Phone.md")  # and its twin in the note with it
+assert "× Phone Screen Time" in core.read_note("Phone.md")  # and its twin in the note with it
 for f in ("Settings.md", "Phone.md"):
     os.remove(os.path.join(core.VAULT, f))
 w.refresh_tasks()
