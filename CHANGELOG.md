@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.1
+- Removed: the "Search the web" line at the end of the top bar's results. It was never asked for. The bar finds your
+  notes, files, apps and open windows, and Capture still sends a thought to the Inbox.
+
 ## 0.7.0
 - **The bullet journal.** Buttons above the note mark the line the cursor is on, or every selected line:
   **•** task (Ctrl+1), **○** event (Ctrl+2), **–** note (Ctrl+3), **×** done (Ctrl+4), **>** migrate to tomorrow

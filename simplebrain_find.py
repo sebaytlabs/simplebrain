@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Find anything from SimpleBrain's top bar: notes, windows already open (brought up, not opened twice),
 apps, files in your home folder and on mounted drives (the Backup drive too, which the system's own
-`locate` skips), and the web as the last resort. No Qt here; the app shows the results.
+`locate` skips). No Qt here; the app shows the results.
 
 Run: python simplebrain_find.py   (selftest)
 """

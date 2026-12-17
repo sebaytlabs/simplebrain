@@ -1872,7 +1872,7 @@ class SimpleBrain(QMainWindow):
             self.file_paths(paths)
 
     # -- find anything (simplebrain_find) --
-    KIND_MARK = {"webapp": "◈  ", "window": "▣  ", "note": "✎  ", "app": "◆  ", "file": "▤  ", "web": "↗  ", "capture": "＋  "}
+    KIND_MARK = {"webapp": "◈  ", "window": "▣  ", "note": "✎  ", "app": "◆  ", "file": "▤  ", "capture": "＋  "}
 
     def run_search(self):
         text = self.capture.text().strip()
@@ -1898,9 +1898,7 @@ class SimpleBrain(QMainWindow):
         q = text.lower()
         apps = [("webapp", name, "your account, its own window", url) for name, url in self.web_apps()
                 if q in name.lower() or q in url.lower()][:3]
-        self._hits = apps + hits + [("web", f"Search the web for “{text}”", "new browser window",
-                        "https://duckduckgo.com/?q=" + QUrl.toPercentEncoding(text).data().decode()),
-                       ("capture", f"Capture “{text}”", "to the Inbox", text)]
+        self._hits = apps + hits + [("capture", f"Capture “{text}”", "to the Inbox", text)]
         self.results.clear()
         for kind, label, detail, _ in self._hits:
             it = QListWidgetItem(f"{self.KIND_MARK[kind]}{label}" + (f"      {detail}" if detail else ""))
@@ -1984,7 +1982,7 @@ class SimpleBrain(QMainWindow):
                 desk.activate(open_[0])
             elif cmd := find.app_command(target):
                 self.opener(cmd)
-        else:  # a file or a web search: its own window, beside the notes
+        else:  # a file: its own window, beside the notes
             self.open_beside(target)
 
     CAPTURE_MARKS = ((core.TASK_MARK, "Task", "A task: 'call the bank fri' is due Friday"),

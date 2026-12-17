@@ -517,7 +517,7 @@ w.run_search()
 searched()
 labels = [w.results.item(i).text() for i in range(w.results.count())]
 assert w.results.isVisible() and any("session 01.mp4" in l for l in labels)
-assert labels[-1].endswith("Capture “session”      to the Inbox") and "Search the web" in labels[-2]
+assert labels[-1].endswith("Capture “session”      to the Inbox") and not any("Search the web" in l for l in labels)
 w.capture.setText("project x")
 QTest.keyClick(w.capture, Qt.Key_Return)  # Enter before the background answer: it waits, never captures
 assert w.current_note == "Project X.md" and not any(i["text"] == "project x" for i in core.parse_inbox())
