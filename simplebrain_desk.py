@@ -6,7 +6,6 @@ quietly does less without it, on Windows and macOS too. No Qt here.
 
 Run: python simplebrain_desk.py   (selftest; window placement runs when an X display is up)
 """
-import json
 import os
 import re
 import shlex
@@ -57,8 +56,7 @@ def open_command(path):
             return ["cmd", "/c", "start", "", path]
         return ["xdg-open", path] if have("xdg-open") else None
     if os.path.splitext(path)[1].lower() in MEDIA_EXTS and have("mpv"):
-        return ["mpv", "--force-window=immediate", "--save-position-on-quit", "--no-fullscreen",
-                f"--input-ipc-server={mpv_socket()}", path]
+        return ["mpv", "--force-window=immediate", "--no-fullscreen", path]
     if sys.platform == "darwin":
         return ["open", path]
     if os.name == "nt":
@@ -177,16 +175,16 @@ def can_embed(platform=None, have=have, x11=x11):
 
 
 def embed_command(path, wid):
-    """mpv drawing into SimpleBrain's viewer (window id `wid`): never full screen, resumes where you stopped, and keeps
-    the control socket, so Ctrl+T in the note still writes where the video is."""
+    """mpv drawing into SimpleBrain's viewer (window id `wid`): never full screen, with a control socket so × can
+    stop it."""
     # only outputs that draw into a given window: without a working GPU (an old machine) mpv would otherwise fall
     # back to one (sdl) that ignores --wid and opens a window of its own
     return ["mpv", f"--wid={int(wid)}", "--vo=gpu,x11" if not sys.platform == "win32" else "--vo=gpu,direct3d", "--keep-open=yes", "--force-window=yes", "--no-fullscreen", "--osc=yes",
-            "--save-position-on-quit", "--no-terminal", f"--input-ipc-server={mpv_socket()}", path]
+            "--no-terminal", f"--input-ipc-server={mpv_socket()}", path]
 
 
 def mpv_quit(path=None, timeout=0.5):
-    """Ask the mpv on the control socket to stop, remembering where it was (quit-watch-later). True if it answered."""
+    """Ask the mpv on the control socket to stop. True if it answered."""
     path = path or mpv_socket()
     if not hasattr(socket, "AF_UNIX") or not os.path.exists(path):
         return False
@@ -194,7 +192,7 @@ def mpv_quit(path=None, timeout=0.5):
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
             s.settimeout(timeout)
             s.connect(path)
-            s.sendall(b'{"command": ["quit-watch-later"]}\n')
+            s.sendall(b'{"command": ["quit"]}\n')
         return True
     except OSError:
         return False
@@ -206,32 +204,6 @@ def launch(cmd):
         return True
     except OSError:
         return False
-
-
-def video_time(path=None, timeout=0.5):
-    """'12:34' (or '1:02:03') where the mpv opened from a note is, or None when nothing is playing."""
-    path = path or mpv_socket()
-    if not hasattr(socket, "AF_UNIX") or not os.path.exists(path):
-        return None
-    try:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-            s.settimeout(timeout)
-            s.connect(path)
-            s.sendall(b'{"command": ["get_property", "time-pos"]}\n')
-            buf = b""
-            while b"\n" not in buf:
-                chunk = s.recv(4096)
-                if not chunk:
-                    break
-                buf += chunk
-        for line in buf.splitlines():
-            msg = json.loads(line)
-            if "data" in msg and isinstance(msg["data"], (int, float)):
-                t = int(msg["data"])
-                return f"{t // 3600}:{t % 3600 // 60:02d}:{t % 60:02d}" if t >= 3600 else f"{t // 60}:{t % 60:02d}"
-    except (OSError, ValueError):
-        return None
-    return None
 
 
 def windows():
@@ -287,7 +259,7 @@ def selftest():
     assert not can_embed("linux", have=lambda c: True, x11=lambda: False)  # Wayland without X: beside, as before
     e = embed_command("/v/s 1.mp4", 12345)
     assert e[0] == "mpv" and "--wid=12345" in e and "--no-fullscreen" in e and e[-1] == "/v/s 1.mp4"
-    assert any(a.startswith("--input-ipc-server=") for a in e)  # Ctrl+T keeps working
+    assert any(a.startswith("--input-ipc-server=") for a in e) and not any("position" in a for a in e)  # × stops it; no resume
     assert any(a.startswith("--vo=gpu,") for a in e)  # never a video output that opens its own window
     ah = _tf.mkdtemp()
     ico = os.path.join(ah, "i.png")
@@ -319,29 +291,13 @@ def selftest():
         song, pdf = os.path.join(d, "session-01.mp3"), os.path.join(d, "Guide.pdf")
         if have("mpv"):
             c = open_command(song)
-            assert c[0] == "mpv" and "--no-fullscreen" in c and c[-1] == song and any("ipc" in a for a in c)
+            assert c[0] == "mpv" and "--no-fullscreen" in c and c[-1] == song
         c = open_command(pdf)
         assert c is None or c[-1] == pdf
         assert beside((0, 30, 1920, 1050), 1100) == (1100, 30, 820, 1050)
         assert beside((0, 30, 1920, 1050), 1700) == (1280, 30, 640, 1050)  # never a sliver
         if have("librewolf") or have("firefox"):
             assert open_command("https://edube.org")[1:] == ["--new-window", "https://edube.org"]
-        if hasattr(socket, "AF_UNIX"):  # a fake mpv answering on the control socket
-            import threading
-            path = os.path.join(d, "mpv.sock")
-            srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            srv.bind(path)
-            srv.listen(1)
-
-            def answer():
-                c, _ = srv.accept()
-                c.recv(4096)
-                c.sendall(b'{"event":"pause"}\n{"data":754.3,"request_id":0,"error":"success"}\n')
-                c.close()
-            threading.Thread(target=answer, daemon=True).start()
-            assert video_time(path) == "12:34"
-            srv.close()
-            assert video_time(os.path.join(d, "none.sock")) is None
         if x11() and have("wmctrl") and have("xmessage") and _run(["wmctrl", "-m"]):
             before = set(windows())
             p = subprocess.Popen(["xmessage", "SimpleBrain test"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

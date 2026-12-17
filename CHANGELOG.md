@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.8.0
+- **Tutorial bypass buttons** on every tutorial card, the first-launch one included: **Skip step** passes a step
+  without doing it, **Skip tutorial** ends it and it doesn't come back at start or after updates. **How to** still
+  replays it.
+- Removed, because they were never asked for:
+  - Downloads filed by themselves every day (dropping on the window and the Drop folder stay).
+  - The 90-minute stand-up card, and Today's first thing opening when you come back to the computer.
+  - People: check-ins, birthdays, *How did it go?* and suggested check-ins.
+  - In Today: 12 favorite problems, "Around now you usually open", new files in watched folders (`watch::`), the
+    "more due" line and *Spread out*, yesterday's score and "Longest free stretch".
+  - The search bar no longer ranks by what you opened before.
+  - Book recommendations (Open Library) and the **Cite source…** button.
+  - The *Mentioned in* and *Related* rows under a note. *Links*, *Linked from* and *Files* stay.
+  - A dropped bank export setting the Budget's cash.
+  - The daily score and the "All three done" card.
+  - Ctrl+T video time, and videos resuming where they stopped. Videos still play inside the window.
+- Undone from 0.7.0, which went past what was asked:
+  - `*` tasks no longer jump to the top of Tasks and Today.
+  - The Inbox's **•** and **○** ask for the date again.
+  - **×** on a done task leaves it done.
+  - `t …` and `c …` in the top bar are gone: the **•** **○** **–** buttons replaced them, and Enter sends the line to
+    the Inbox. Old `t`/`c` lines in notes still become bullets when the note saves.
+- Courses (`course::`, `after::`) stay: they are the "videos, pdfs, folders that are not done" you asked for on 10-31.
+
 ## 0.7.1
 - Removed: the "Search the web" line at the end of the top bar's results. It was never asked for. The bar finds your
   notes, files, apps and open windows, and Capture still sends a thought to the Inbox.
@@ -8,7 +32,7 @@
 - **The bullet journal.** Buttons above the note mark the line the cursor is on, or every selected line:
   **•** task (Ctrl+1), **○** event (Ctrl+2), **–** note (Ctrl+3), **×** done (Ctrl+4), **>** migrate to tomorrow
   (Ctrl+5; the old line stays as a record), **<** schedule onto the calendar (Ctrl+6), **\*** priority (Ctrl+7: first
-  in Tasks and Today). One press is one Undo.
+  in Tasks and Today; no longer sorted first since 0.8.0). One press is one Undo.
 - Each bullet puts what the line is about in `[[ ]]`, so it links to a note of its own: `call the bank fri` becomes
   `• [[call the bank]] due:` Friday. A time in front, the date, tags, repeats and web links stay outside the brackets.
 - The bar has **• Task**, **○ Event** and **– Note** buttons (Ctrl+1/2/3 while typing there): what's typed is filed at

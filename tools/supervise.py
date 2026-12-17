@@ -11,8 +11,8 @@ import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-MODULES = ("core", "calendar", "ics", "recommend", "publish", "sync", "desk", "today", "find", "habits", "update", "watch", "drop",
-           "budget", "links", "day", "mail", "dataview")
+MODULES = ("core", "calendar", "ics", "publish", "sync", "desk", "today", "find", "update", "watch", "drop",
+           "budget", "links", "mail", "dataview")
 PROOF = re.compile(r"^- \[([ x])\] (.+?)\s+proof:\s*(\S+)\s*::\s*(.+?)\s*$")
 
 

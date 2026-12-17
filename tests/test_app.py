@@ -16,7 +16,6 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import simplebrain_app as A  # noqa: E402
 from datetime import timedelta as _td0  # noqa: E402
 import simplebrain_core as core  # noqa: E402
-import simplebrain_recommend as reco  # noqa: E402
 from simplebrain_sync import h as devsync_hash  # noqa: E402
 from PySide6.QtCore import QPoint, QRectF, Qt, QTimer  # noqa: E402
 from PySide6.QtGui import QTextCursor  # noqa: E402
@@ -70,8 +69,7 @@ assert core.parse_inbox()[0]["text"] == "buy milk"
 w.create_note("Project X")
 w.editor.setPlainText("# Project X\n\nsee [[Home]] #work\n- [ ] ship it due:2020-01-01\n")
 w.editor.moveCursor(QTextCursor.End)
-w.on_cite_found(["Clear, J. (2018). *Atomic Habits*. Avery."], "")  # one match goes straight in at the cursor
-assert w.editor.toPlainText().endswith("*Atomic Habits*. Avery.")
+assert not hasattr(w, "on_cite")  # Cite source was never asked for
 w.open_note("Home.md")  # switching notes saves the previous one
 assert "\n• [[ship it]] due:2020-01-01" in core.read_note("Project X.md")  # old format: a bullet, in [[ ]], on save
 app.processEvents()  # the save refreshes Tasks on its own, no Refresh click
@@ -143,7 +141,7 @@ w.open_note("Home.md")
 w.show_error = lambda m: setattr(w, "_err", m)
 w.create_note("a:b")
 assert "valid" in w._err
-for bad in ("Inbox", "calendar", "Recommendations", "habits - Answers", ".hidden"):
+for bad in ("Inbox", "calendar", "habits - Answers", ".hidden"):
     w._err = None
     w.create_note(bad)
     assert w._err, bad  # refused with a message
@@ -368,42 +366,7 @@ assert ".ics" in w._err and core.get_calendar_file() is not None
 core.set_calendar_file("")
 w.refresh_calendar(sync=True)
 
-# recommendations: silent until there is a book note and a yes; then built off the UI thread
-reco.open_library_search = lambda kw: [
-    {"key": "/works/OL1W", "title": "Tiny Habits", "subject": ["Habit", "Psychology"],
-     "want_to_read_count": 50, "author_name": ["B. J. Fogg"]}]
-reco.time.sleep = lambda s: None
-w.start_recommendations()
-assert core.load_settings().get("recommendations") is None  # no book note: no prompt, nothing sent
-asked.clear()
-w.on_new_learning_note = None
-w.ask_text = lambda *_a: "Atomic Habits"
-A.SimpleBrain.on_new_learning_note(w)
-core.write_note("Atomic Habits.md", core.read_note("Atomic Habits.md").replace(
-    "(put each one in double square brackets to link it)\n", "(put each one in double square brackets to link it)\n[[habit]] [[psychology]]\n"))
-w.start_recommendations()
-assert "recommendations" in asked[-1].lower() or "book" in asked[-1].lower()
-assert core.load_settings()["recommendations"] == "on" and w.recommendations_action.isChecked()
-def reco_listed():
-    return "Recommendations.md" in [w.notes_list.item(i).data(A.Qt.UserRole) for i in range(w.notes_list.count())]
-for _ in range(500):  # the note is written, then the list refreshes: wait for both (slow CI runners)
-    app.processEvents()
-    if os.path.exists(os.path.join(core.VAULT, "Recommendations.md")) and reco_listed():
-        break
-    QTest.qWait(20)
-app.processEvents()
-assert "Tiny Habits, B. J. Fogg: matches [[habit]] [[psychology]]" in core.read_note("Recommendations.md")
-assert "Recommendations.md" in [w.notes_list.item(i).data(A.Qt.UserRole) for i in range(w.notes_list.count())]
-w.open_note("Project X.md")
-w.recommendations_action.setChecked(False)  # menu switch turns it off and remembers
-assert core.load_settings()["recommendations"] == "off"
-os.remove(os.path.join(core.VAULT, "Recommendations.md"))
-w.start_recommendations()
-QTest.qWait(100)
-assert not os.path.exists(os.path.join(core.VAULT, "Recommendations.md"))  # off: nothing built, nothing sent
-os.remove(os.path.join(core.VAULT, "Atomic Habits.md"))
-w.reload_everything()
-w.open_note("Project X.md")  # the steps below work on it
+assert not hasattr(w, "start_recommendations")  # book recommendations were never asked for
 
 # autosave + device sync (file side; the network is covered by `python simplebrain_sync.py`)
 assert w.sync is None and not os.path.exists(os.path.join(SETTINGS_DIR, "simplebrain-sync.json"))  # unused: nothing started, no key made
@@ -501,7 +464,7 @@ QTest.mouseClick(w.editor.viewport(), Qt.LeftButton, pos=w.editor.cursorRect(fir
 assert len(opened) == 3  # a click off the link only moves the cursor
 A.desk.can_embed = _can_embed
 # the top bar finds anything: notes first here (no windows offscreen); Enter opens the highlighted one,
-# the last row still captures a thought to the Inbox; t/c/i lines never search
+# the last row still captures a thought to the Inbox; 'i …' lines never search
 w.index = A.find.FileIndex([os.path.dirname(vid)]).build()
 def searched():  # the search runs in the background; wait for its answer
     for _ in range(200):
@@ -534,24 +497,19 @@ QTest.keyClick(w.capture, Qt.Key_Up)
 w.results.setCurrentRow(w.results.count() - 1)
 QTest.keyClick(w.capture, Qt.Key_Return)
 assert any(i["text"] == "call mom about sunday" for i in core.parse_inbox())
-w.capture.setText("t buy stamps")
-w.run_search()
-assert not w.results.isVisible()
-w.on_capture()  # the shortest route: a task at once, no Inbox detour; a date said the way you'd say it
+w.capture.setText("buy stamps")
+w.capture_as(core.TASK_MARK)  # the • button beside the bar: a task at once, no Inbox detour
 assert any(t["text"] == "[[buy stamps]]" for t in core.parse_tasks()) and w.capture.text() == ""
 assert "bar_task" in core.load_settings()["learned"]  # Learn one thing moves on by itself
 assert A.today_note.next_step(A.today_note.learned())[2] != A.today_note.LEARN[0][1]
-w.capture.setText("t call the bank tomorrow")
-w.on_capture()
+w.capture.setText("call the bank tomorrow")
+w.capture_as(core.TASK_MARK)
 due = A.date.today() + _td0(days=1)
 assert any(t["text"] == f"[[call the bank]] due:{due.isoformat()}" for t in core.parse_tasks())
-w.capture.setText("c tomorrow 2pm dentist")
+w.capture.setText("t old way")  # the buttons replaced t/c in the bar: it searches, and Enter is the Inbox
+assert w.is_search("t old way")
 w.on_capture()
-assert any(e["title"] == "[[dentist]]" and e["time"] == "14:00" and e["date"] == due for e in core.read_local_events())
-assert "On the calendar: dentist" in w.save_status.text()
-w.capture.setText("c nonsense here")  # a bad event line: said in the status line, kept in the bar to fix
-w.on_capture()
-assert w.capture.text() == "c nonsense here" and "write it as ○" in w.save_status.text()
+assert any(i["text"] == "t old way" for i in core.parse_inbox()) and not any("old way" in t["text"] for t in core.parse_tasks())
 w.capture.setText("i maybe learn piano")
 w.on_capture()
 assert any(i["text"] == "maybe learn piano" for i in core.parse_inbox())
@@ -738,13 +696,13 @@ QTest.mouseClick(w.how_button, Qt.LeftButton)  # the How to button runs it any t
 assert w.tour is not None and not w.tour.required
 QTest.keyClick(w.tour, Qt.Key_Escape)
 app.processEvents()
-# the required tutorial (first launch, or an update that changed it): no Skip, Esc and closing don't leave it, and
+# the required tutorial (first launch, or an update that changed it): Esc and closing don't leave it, and
 # each step's Next opens only once you've done the thing
 kept = {f: core.read_note(f) if os.path.exists(os.path.join(core.VAULT, f)) else "" for f in (core.INBOX_FILE, core.CALENDAR_FILE)}
 s_ = core.load_settings(); s_["tour_version"] = "0.3"; core.save_settings(s_)
 w.maybe_start_tour()
 t = w.tour
-assert t is not None and t.required and t.skip_button.isHidden()
+assert t is not None and t.required and not t.skip_button.isHidden() and not t.skip_step_button.isHidden()  # the bypass
 QTest.keyClick(t, Qt.Key_Escape)
 w.close()
 app.processEvents()
@@ -789,6 +747,19 @@ while t.i < len(t.steps) - 1:
 QTest.mouseClick(t.next_button, Qt.LeftButton)
 app.processEvents()
 assert w.tour is None and core.load_settings().get("tour_version") == w.TOUR_VERSION
+# the bypass buttons: Skip step passes a step you haven't done; Skip tutorial ends it and it doesn't come back
+s_ = core.load_settings(); s_["tour_version"] = "0.3"; core.save_settings(s_)
+w.maybe_start_tour()
+t = w.tour
+QTest.mouseClick(t.next_button, Qt.LeftButton)
+assert t.i == 1 and t.waiting() and not t.next_button.isEnabled()
+QTest.mouseClick(t.skip_step_button, Qt.LeftButton)
+assert t.i == 2
+QTest.mouseClick(t.skip_button, Qt.LeftButton)
+app.processEvents()
+assert w.tour is None and core.load_settings().get("tour_version") == w.TOUR_VERSION
+w.maybe_start_tour()
+assert w.tour is None  # skipped counts as seen
 w.open_note("Home.md")
 os.remove(os.path.join(core.VAULT, "Tutorial Book.md"))
 for f, old in kept.items():
@@ -825,26 +796,7 @@ QTest.mouseClick(c.buttons[0], Qt.LeftButton)
 assert watch.parked() == "Study Group lesson 3, stopped at lists"
 core.write_note("Home.md", core.read_note("Home.md").replace("\nlimit:: 25m\n", "\n"))
 assert os.path.exists(os.path.join(SETTINGS_DIR, "watch", "2026-11-02.json"))  # the day log: settings folder, never the vault
-# the day's three are fixed at the first Today; one ticked off counts as done
-core.write_note("Three.md", "# Three\nt first thing due:01-01-2026\nt second thing due:01-01-2026\n")
-w.watch_state["day"] = {"date": _dt.now().date().isoformat(), "focus": 0, "drift": 0, "drift_by": {}}
-w.open_today()
-today_now()
-assert 2 <= len(w.watch_state["day"]["three"]) <= 3, w.watch_state["day"]["three"]
-three_task = next(t for t in core.parse_tasks() if t["text"].startswith("first thing"))
-w.on_task_toggle(three_task)
-w.refresh_tasks()
-today_now()
-assert w.watch_state["day"]["done"] and "done" not in w.watch_label.text()  # the x/3 count is gone from the top
-import simplebrain_today as _today  # noqa: E402
-_plan = _today.plan_path
-_today.plan_path = lambda *a, **k: "/gone/plan.xlsx"  # the plan turned off or moved: no "all three done" for that
-w.check_three()
-assert w.watch_state["day"]["plan"] == "/gone/plan.xlsx" and not w.watch_state["day"]["done"]
-_today.plan_path = _plan
-os.remove(os.path.join(core.VAULT, "Three.md"))
-w.refresh_tasks()
-# linking like a pro: [[ offers titles, plain mentions become links in a click, related notes show their reason
+# links: [[ offers titles; Linked from shows the line that links here
 w.open_note("Linker.md")
 w.editor.moveCursor(QTextCursor.End)
 QTest.keyClick(w.editor, Qt.Key_Return)
@@ -853,46 +805,16 @@ assert w.link_popup.isVisible() and w.link_popup.item(0).text() == "Project Z"
 QTest.keyClick(w.editor, Qt.Key_Return)
 assert w.editor.toPlainText().endswith("see [[Project Z]]") and not w.link_popup.isVisible()
 w.save_current()
-core.write_note("Mentioner.md", "# Mentioner\nproject z needs a budget.\nLike the Project Z plan.\n")
 w.open_note("Project Z.md")
 rows_now()
-mention = [w.mentions_row.itemAt(i).widget() for i in range(w.mentions_row.count()) if w.mentions_row.itemAt(i).widget()]
-assert any(isinstance(b, QPushButton) and b.text().startswith("Mentioner") for b in mention)
-link_all = [b for b in mention if isinstance(b, QPushButton) and b.text() == "Link all"][0]
-QTest.mouseClick(link_all, Qt.LeftButton)
-assert core.read_note("Mentioner.md").count("[[Project Z]]") == 2
-rows_now()
+assert not hasattr(w, "mentions_row") and not hasattr(w, "related_row")  # Mentioned in / Related were never asked for
 backs = [w.backlinks_row.itemAt(i).widget() for i in range(w.backlinks_row.count())]
 assert any(isinstance(b, QPushButton) and "see [[Project Z]]" in b.toolTip() for b in backs)  # the line, not just the name
-os.remove(os.path.join(core.VAULT, "Mentioner.md"))
-# a workday that doesn't bury you: more than three due -> Spread out; an hour after coffee with someone: how did it go?
-core.write_note("Pile.md", "# Pile\n" + "".join(f"t pile {i} due:{A.date.today().isoformat()}\n" for i in range(6)))
-w.refresh_tasks()
-assert w.spread_button.isVisible() is False or w.spread_button.text().startswith("Spread out (")
-assert not w.spread_button.isHidden() and "(" in w.spread_button.text()
-QTest.mouseClick(w.spread_button, Qt.LeftButton)
-due_now = [t for t in core.parse_tasks() if not t["done"] and t["due"] and t["due"] <= A.date.today()]
-assert len(due_now) <= 3 and w.spread_button.isHidden() and "Moved" in w.cards[0].label.text()
-os.remove(os.path.join(core.VAULT, "Pile.md"))
-w.refresh_tasks()
-core.write_note("Dad.md", "# Dad\nevery:: 1 week\n")
-now = A.datetime.now().replace(hour=15, minute=0, second=0, microsecond=0)
-core.add_local_event(now.date().isoformat(), "13:00", "Coffee with [[Dad]]")
-w.follow_up(now)
-assert "How did it go?" not in w.cards[0].label.text()  # never on top of a card that's still up
-w.cards[0].close()
-app.processEvents()
-w.follow_up(now)
-c = w.cards[0]
-assert "How did it go?" in c.label.text() and "Coffee with Dad" in c.label.text()
-c.entry.setText("talked about the bond")
-QTest.mouseClick(c.buttons[0], Qt.LeftButton)
-assert core.read_note("Dad.md").rstrip().endswith(core.show_date(now.date()) + " talked about the bond")
-w.follow_up(now)
-assert not any(x.isVisible() for x in w.cards if not w._card_gone(x))  # asked once, never again
-for i in range(95):  # ninety minutes straight: one card to stand up
+# no stand-up card, no welcome back, no check-ins: none of them were asked for
+for i in range(95):
     w.on_watch("SimpleBrain", 0, A.datetime(2026, 11, 3, 9, 0) + _td(minutes=i))
-assert any("90 minutes straight" in x.label.text() for x in w.cards if not w._card_gone(x))
+assert not any("90 minutes straight" in x.label.text() for x in w.cards if not w._card_gone(x))
+assert not hasattr(w, "follow_up") and not hasattr(w, "spread_button") and not hasattr(w, "check_three")
 file_items = [a.text() for a in w.file_menu.actions()]
 assert "&Email (connect yours)…" in file_items and "&Money, forward…" in file_items
 assert not any("KeePass" in t for t in file_items)  # KeePassXC unlock removed (0.5.2)

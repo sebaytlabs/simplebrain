@@ -3,7 +3,7 @@
 
 The Budget note (made the first time you open the budget; edit it like any note):
 
-    cash:: 42.10                                   what you have now (or the newest Balance in a dropped bank export)
+    cash:: 42.10                                   what you have now
     until:: 12-31-2026                             how far ahead to look (60 days without it)
     + 310 Cafe pay every friday from 11-13-2026    money in: once on a date, every <weekday>, every 2 weeks from …,
     - 199 Lawyer 11-22-2026                        money out:   monthly <day>, yearly <MM-DD>
@@ -11,8 +11,7 @@ The Budget note (made the first time you open the budget; edit it like any note)
     goal:: 300 Python course 12-19-2026            something to pay for; lit up when the money is there that day
 
 The view shows how long the money lasts, where it's lowest, what you end with, and which goals are funded. Click a
-goal to leave it out and see what that changes. A spreadsheet with a Balance column (a bank export, the plan
-workbook's cash-flow tab) is read where it is: its newest balance becomes the starting cash.
+goal to leave it out and see what that changes.
 
 Run: python simplebrain_budget.py   (selftest)
 """
@@ -29,8 +28,6 @@ LINE_RE = re.compile(r"^\s*([+-])\s*\$?(\d[\d,]*(?:\.\d+)?)\s+(.+?)\s*$")
 GOAL_RE = re.compile(r"^\s*goal::\s*\$?(\d[\d,]*(?:\.\d+)?)\s+(.+?)\s*$", re.I)
 CASH_RE = re.compile(r"^\s*cash::\s*\$?(-?\d[\d,]*(?:\.\d+)?)\s*$", re.I | re.M)
 UNTIL_RE = re.compile(r"^\s*until::\s*" + DATE + r"\s*$", re.I | re.M)
-FILE_RE = re.compile(r"^\s*budget::\s*(.+?)\s*$", re.I | re.M)
-BUDGET_NAMES = re.compile(r"budget|cash|bank|transaction|statement|account|money|60-day", re.I)
 
 TEMPLATE = """# Budget
 Money in starts with +, money out with -. Dates are MM-DD-YYYY. SimpleBrain projects it forward; open it with the Money button at the top.
@@ -100,13 +97,12 @@ def occurs(rule, d):
 
 
 def parse(text, today=None):
-    """{"cash", "until", "lines": [{"amount" (signed), "title", "rule"}], "goals": [...], "file"} from the note."""
+    """{"cash", "until", "lines": [{"amount" (signed), "title", "rule"}], "goals": [...]} from the note."""
     today = today or date.today()
     m = CASH_RE.search(text)
     u = UNTIL_RE.search(text)
-    f = FILE_RE.search(text)
     out = {"cash": amount(m.group(1)) if m else 0.0, "until": (core.parse_date(u.group(1)) if u else None)
-           or today + timedelta(days=60), "lines": [], "goals": [], "file": f.group(1) if f else None}
+           or today + timedelta(days=60), "lines": [], "goals": []}
     for line in text.splitlines():
         g = GOAL_RE.match(line)
         if g:
@@ -123,12 +119,9 @@ def parse(text, today=None):
 
 def _walk(b, today, goals):
     bal, series, events = b["cash"], [], []
-    counted = b.get("cash_from", (None, None))[1]  # a balance from a bank export already holds that day's money
     d = today
     while d <= b["until"]:
         for ln in b["lines"]:
-            if counted and d <= counted:
-                continue
             if occurs(ln["rule"], d) and not (ln["rule"][0] == "once" and d < today):
                 bal += ln["amount"]
                 events.append((d, ln["amount"], ln["title"]))
@@ -197,61 +190,12 @@ def summary(p, today=None):
     return head
 
 
-def is_budget_file(path):
-    return os.path.splitext(path)[1].lower() in (".csv", ".xlsx") and bool(BUDGET_NAMES.search(os.path.basename(path)))
-
-
-def balance_from_file(path):
-    """(date, balance) of the newest row with a Balance column in a .csv or .xlsx (a bank export, a cash-flow tab)."""
-    rows_by_sheet = {}
-    try:
-        if path.lower().endswith(".xlsx"):
-            import simplebrain_today as today_mod
-            rows_by_sheet = today_mod.read_xlsx(path)
-        else:
-            import csv
-            with open(path, encoding="utf-8-sig", errors="replace", newline="") as f:
-                rows_by_sheet = {"csv": list(csv.reader(f))}
-    except Exception:  # an odd file is just not a source
-        return None
-    best = None
-    for rows in rows_by_sheet.values():
-        for hi, row in enumerate(rows[:15]):
-            head = [str(c).strip().lower() if c is not None else "" for c in row]
-            bal = next((i for i, h in enumerate(head) if "balance" in h), None)
-            dat = next((i for i, h in enumerate(head) if h in ("date", "week", "day", "posted", "posting date",
-                                                                "transaction date", "week of", "week ending")), None)
-            if bal is None or dat is None:
-                continue
-            for r in rows[hi + 1:]:
-                if max(bal, dat) >= len(r) or r[bal] in (None, "") or r[dat] in (None, ""):
-                    continue
-                v = r[dat]
-                d = (date(1899, 12, 30) + timedelta(days=int(v))) if isinstance(v, float) and 20000 < v < 80000 \
-                    else core.parse_date(str(v).split()[0])
-                try:
-                    x = float(str(r[bal]).replace("$", "").replace(",", ""))
-                except ValueError:
-                    continue
-                if d and (best is None or d >= best[0]):
-                    best = (d, x)
-            break
-    return best
-
-
-def load(vault=None, today=None, plan=None):
-    """The budget from the note, its starting cash taken from a linked spreadsheet when there's a newer balance."""
+def load(vault=None, today=None):
+    """The budget from the note."""
     vault = vault or core.VAULT
     today = today or date.today()
     path = os.path.join(vault, NOTE)
-    text = core.read_note(NOTE, vault) if os.path.exists(path) else ""
-    b = parse(text, today)
-    src = core.resolve_file(b["file"], vault) if b["file"] else plan
-    if src and os.path.isfile(src):
-        got = balance_from_file(src)
-        if got and got[0] <= today:
-            b["cash"], b["cash_from"] = got[1], (src, got[0])
-    return b
+    return parse(core.read_note(NOTE, vault) if os.path.exists(path) else "", today)
 
 
 def ensure_note(vault=None, today=None):
@@ -262,17 +206,6 @@ def ensure_note(vault=None, today=None):
         core.write_note(NOTE, TEMPLATE.format(until=core.show_date(today + timedelta(days=60)), friday=core.show_date(friday),
                                               goal=core.show_date(today + timedelta(days=30))), vault)
     return NOTE
-
-
-def link_file(path, vault=None):
-    """Use a dropped spreadsheet as the budget's source of today's cash: a `budget::` line in the note."""
-    vault = vault or core.VAULT
-    ensure_note(vault)
-    text = core.read_note(NOTE, vault)
-    line = "budget:: " + core.file_line(path, vault).split("::", 1)[1].strip()
-    # a function, not the line itself, as the replacement: a Windows path's backslashes (C:\\Users) aren't escapes
-    text = FILE_RE.sub(lambda m: line, text, count=1) if FILE_RE.search(text) else text.replace("\n", "\n" + line + "\n", 1)
-    core.write_note(NOTE, text, vault)
 
 
 def selftest():
@@ -316,40 +249,12 @@ goal:: 3000 Conference 11-20-2026
     assert short["out_on"] == date(2026, 11, 3) and 0 < runway(short) < 0.1
     assert summary(q, today).startswith(money(q["end"])) and "next: Side job +$300 Fri Nov 6" in summary(q, today)
     assert money(-1234.5) == "-$1,234" and money(16.2, True) == "+$16.20"
-    assert is_budget_file("/x/Bank-export.csv") and is_budget_file("/x/Money-Plan.xlsx") and not is_budget_file("/x/a.csv")
     d = tempfile.mkdtemp()
     try:
-        csvp = os.path.join(d, "bank.csv")
-        with open(csvp, "w") as f:
-            f.write("Date,Description,Amount,Balance\n10-30-2026,Coffee,-3.00,46.10\n10-31-2026,Fee,-4.00,42.10\n")
-        assert balance_from_file(csvp) == (date(2026, 10, 31), 42.10)
-        import simplebrain_today as T
-        x = os.path.join(d, "Money-Plan.xlsx")
-        T._write_xlsx(x, [["Week", "In", "Out", "Ending balance"], ["11-01-2026", 0, 0, 42.10], ["11-08-2026", 300, 12.50, 329.60]],
-                      sheet="Cash Flow")
-        assert balance_from_file(x) == (date(2026, 11, 8), 329.60)
         v = os.path.join(d, "v")
         core.ensure_vault(v)
         ensure_note(v, today)
         assert "cash:: 0" in core.read_note(NOTE, v) and project(load(v, today), today)["series"]
-        link_file(csvp, v)
-        assert load(v, today)["cash"] == 42.10 and "budget:: " in core.read_note(NOTE, v)
-        link_file(x, v)
-        assert core.read_note(NOTE, v).count("budget::") == 1
-        real_line = core.file_line
-        core.file_line = lambda path, vault=None: "file:: C:\\Users\\Sam\\Downloads\\bank.csv"  # as on Windows
-        try:
-            link_file(x, v)
-            assert "budget:: C:\\Users\\Sam\\Downloads\\bank.csv" in core.read_note(NOTE, v)
-        finally:
-            core.file_line = real_line
-        link_file(x, v)
-        assert load(v, date(2026, 11, 10))["cash"] == 329.60
-        # pay that's already in the export's balance isn't added again that day
-        core.write_note(NOTE, "# Budget\ncash:: 0\nbudget:: bank.csv\n+ 300 Side job 10-31-2026\n- 5 x monthly 1\n", v)
-        open(os.path.join(v, "bank.csv"), "w").write("Date,Balance\n10-31-2026,342.10\n")
-        p31 = project(load(v, date(2026, 10, 31)), date(2026, 10, 31))
-        assert p31["series"][0][1] == 342.10 and p31["series"][1] == (date(2026, 11, 1), 337.10)
     finally:
         shutil.rmtree(d, ignore_errors=True)
     print("budget selftest OK")

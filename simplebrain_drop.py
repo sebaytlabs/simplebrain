@@ -8,8 +8,6 @@ No Qt here.
   folder whose name it shares words with (walker-supply-lease.pdf -> Projects/walker-supply); otherwise to
   Resources/<kind> (Documents, Videos, Audio, Pictures, Spreadsheets, Books, Programs, Other). A note whose
   title it matches gets a `file::` line, so it opens from there.
-- Downloads: files untouched for two days are filed the same way, at most once a day, when your PARA folders were
-  already there (yours, not made by SimpleBrain). `file downloads:: off` in Home stops it.
 - Nothing is ever overwritten or deleted: a name that's taken gets " (2)"; every move is logged and Undo puts it back.
 
 Run: python simplebrain_drop.py   (selftest)
@@ -18,7 +16,6 @@ import json
 import os
 import re
 import shutil
-import time
 from datetime import datetime
 
 import simplebrain_core as core
@@ -26,8 +23,6 @@ import simplebrain_core as core
 PARA = ("Projects", "Areas", "Resources", "Archives")
 DROP = "Drop"
 PARA_LINE = re.compile(r"^\s*para::\s*(.+?)\s*$", re.I | re.M)
-DOWNLOADS_OFF = re.compile(r"^\s*file downloads::\s*off\s*$", re.I | re.M)
-SETTLE_S = 2 * 86400  # a download you haven't touched in two days is done with
 PARTIAL = (".part", ".crdownload", ".download", ".tmp", ".partial")
 KINDS = (("Videos", {".mp4", ".mkv", ".webm", ".avi", ".mov", ".m4v", ".wmv", ".mpg", ".mpeg"}),
          ("Audio", {".mp3", ".m4a", ".m4b", ".wav", ".ogg", ".opus", ".flac", ".aac"}),
@@ -220,35 +215,6 @@ def drop_folder_items(root):
     return [os.path.join(d, f) for f in sorted(os.listdir(d)) if not f.startswith(".") and not f.endswith(PARTIAL)]
 
 
-def settled_downloads(folder="~/Downloads", now=None, settle=SETTLE_S):
-    """Downloads nobody has touched for two days (finished, not half-downloaded)."""
-    folder = os.path.expanduser(folder)
-    now = now or time.time()
-    out = []
-    try:
-        names = os.listdir(folder)
-    except OSError:
-        return []
-    for f in sorted(names):
-        p = os.path.join(folder, f)
-        if f.startswith(".") or f.lower().endswith(PARTIAL):
-            continue
-        try:
-            if now - os.path.getmtime(p) >= settle:
-                out.append(p)
-        except OSError:
-            pass
-    return out
-
-
-def downloads_on(vault=None, was_yours=True):
-    try:
-        off = DOWNLOADS_OFF.search(core.settings_text(vault or core.VAULT))
-    except OSError:
-        off = None
-    return was_yours and not off
-
-
 def counts(root):
     """{PARA folder: how many things in it}: the PARA picture at a glance."""
     out = {}
@@ -306,17 +272,6 @@ def selftest():
         open(os.path.join(folder, "a.pdf"), "w").close()
         e = file_one(folder, desk_, v)
         assert e["to"] == os.path.join(desk_, "Projects", "walker-supply", "Walker Supply scans") and os.path.isdir(e["to"])
-        # downloads: only settled ones, never half-downloaded; only when the PARA folders were yours
-        dl = os.path.join(d, "Downloads")
-        os.makedirs(dl)
-        for name, age in (("old.pdf", 3 * 86400), ("new.pdf", 60), ("big.iso.part", 5 * 86400)):
-            p = os.path.join(dl, name)
-            open(p, "w").close()
-            os.utime(p, (time.time() - age, time.time() - age))
-        assert [os.path.basename(p) for p in settled_downloads(dl)] == ["old.pdf"]
-        assert downloads_on(v) and not downloads_on(v, was_yours=False)
-        core.write_note("Home.md", "# Home\nfile downloads:: off\n", v)
-        assert not downloads_on(v)
         assert counts(desk_)["Projects"] >= 3
         # never moved: the PARA folders, the Drop folder, the notes folder, home, or what holds them; filed stays put
         for p in (os.path.join(desk_, "Projects"), desk_, drop, v, os.path.join(desk_, "Archives")):

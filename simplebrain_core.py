@@ -4,10 +4,8 @@ No UI imports: the Qt app is only the UI on top of it.
 Self-test: python3 simplebrain_core.py
 """
 import base64
-import difflib
 import hashlib
 import html
-import itertools
 import json
 import os
 import re
@@ -26,7 +24,7 @@ from datetime import date, datetime, timedelta
 
 from simplebrain_ics import parse_ics
 
-VERSION = "0.7.1"
+VERSION = "0.8.0"
 
 INBOX_FILE = "Inbox.md"
 CALENDAR_FILE = "Calendar.md"
@@ -168,6 +166,54 @@ Put the cursor on a line (or select several) and press a button above the note:
 - **•** task (Ctrl+1) · **○** event (Ctrl+2) · **–** note (Ctrl+3) · **×** done (Ctrl+4)
 - **>** migrate (Ctrl+5): not today, so it moves to tomorrow (the old line stays, marked >).
 - **<** schedule (Ctrl+6): onto the calendar on its date.
+- **\\*** priority (Ctrl+7): marked * wherever it shows.
+
+Each button puts what the line is about in double square brackets, so it links to a note of its own: `call the bank fri` becomes a link to *call the bank* (made the first time you click it), due Friday. Everything about that thing collects in one place. Dates, times, tags and web links stay outside the brackets.
+
+## Know what to do now
+- **Today** (File → Today, and at login): three things, never more, each with its files and links already one click away. Your money, the line you left yesterday, your courses' next sessions.
+- Tick a task when it's done: it's checked off in its note too.
+- `limit:: 3h` (or `limit:: until 9pm`) in this note: time left shows at the top, and 10 minutes before the end SimpleBrain asks where you stopped; tomorrow's Today opens with it.
+- Drifting (email, video, social) for 10 minutes brings one small card: Back to it, or Taking a break.
+  `focus:: youtube python` here means a title with those words is never drift.
+
+## Connect your thinking
+- Type two square brackets and a few letters: pick the note from the list. Clicking a link opens it (or creates it).
+- Under the editor: **Links**, **Linked from** (hover: the line that links here) and **Files**.
+- **Graph**: the open note and what's connected to it. **Dataview**: every note in a table (filter it by a `#tag`); the fields you write, like `status:: active`, become columns, and you can type an Obsidian-style query (`TABLE status FROM #project`).
+- Under a question, `answer:: your answer`: each note you link gets a "<name> - Answers" note collecting them.
+
+## Files, without moving them by hand
+- Drop files or folders on the window: each goes into your Projects, Areas or Resources folder (the one it matches by name) and is linked from its note. Drop on the open note to file it with that note. Undo is right there.
+- `file:: ~/path/to/file` in a note, or **Link file…**: click it to open it beside your notes.
+
+## Money, forward
+The Money button at the top (it shows your balance on a ring; or File → Money, forward) opens a Budget note: `cash:: 250`, `+ 280 pay every friday`,
+`- 199 Lawyer 11-22-2026`, `goal:: 345 Python exam 12-19-2026`. You see how far the money lasts, what you end with, and which goals are funded.
+
+## Your notes are safe
+- Plain Markdown files in a folder you own. A note is saved in one step; deleted notes go to `.trash`.
+- **Sync…** keeps two computers the same, no account. If both changed a note, you keep both versions.
+- Updates install themselves; Help → About says you're on the latest.
+"""
+# Earlier wording of the starter note: a device that still has one of these untouched has not edited Home.
+OLD_HOME_GUIDES = (
+    """# Home
+
+Welcome to SimpleBrain. This is an ordinary note: change it however you like. Everything below is the shortest way to get something done. (The **How to** button at the top walks you through the window, with one thing to try at each step.)
+
+## Get it out of your head (one line, one button)
+Type in the bar at the top, then press a button beside it (or Enter):
+- **•** (Ctrl+1) `call the bank fri` → a task, due Friday. Dates the way you say them: today, tomorrow, fri, next mon, nov 5, in 3 days.
+- **○** (Ctrl+2) `dentist tomorrow 2pm` → on the calendar.
+- **–** (Ctrl+3) `the bus is faster on Sundays` → a note of its own.
+- Enter → the Inbox, to decide later (one click: •, ○ or –). Or start typing a name: notes, files on any drive, apps and open windows come up, and Enter opens it.
+
+## Bullets in any note (the bullet journal)
+Put the cursor on a line (or select several) and press a button above the note:
+- **•** task (Ctrl+1) · **○** event (Ctrl+2) · **–** note (Ctrl+3) · **×** done (Ctrl+4)
+- **>** migrate (Ctrl+5): not today, so it moves to tomorrow (the old line stays, marked >).
+- **<** schedule (Ctrl+6): onto the calendar on its date.
 - **\\*** priority (Ctrl+7): it comes first in Tasks and Today.
 
 Each button puts what the line is about in double square brackets, so it links to a note of its own: `call the bank fri` becomes a link to *call the bank* (made the first time you click it), due Friday. Everything about that thing collects in one place. Dates, times, tags and web links stay outside the brackets.
@@ -200,9 +246,7 @@ In a person's note: `every:: 2 weeks` and `birthday:: 03-14`. Today tells you wh
 - Plain Markdown files in a folder you own. A note is saved in one step; deleted notes go to `.trash`.
 - **Sync…** keeps two computers the same, no account. If both changed a note, you keep both versions.
 - Updates install themselves; Help → About says you're on the latest.
-"""
-# Earlier wording of the starter note: a device that still has one of these untouched has not edited Home.
-OLD_HOME_GUIDES = (
+""",
     """# Home
 
 Welcome to SimpleBrain. This is an ordinary note: change it however you like. Everything below is the shortest way to get something done. (The **How to** button at the top walks you through the window, with one thing to try at each step.)
@@ -1002,9 +1046,9 @@ def is_safe_note_title(title):
             and not title.endswith((".", " ")) and not title.startswith("."))  # a leading dot hides the note
 
 
-# Names the app's own files use (Recommendations is written by simplebrain_recommend). Case-insensitive so a
+# Names the app's own files use. Case-insensitive so a
 # vault copied to Windows/macOS never holds a note that collides with them.
-RESERVED_TITLES = {"inbox", "calendar", "recommendations"}
+RESERVED_TITLES = {"inbox", "calendar"}
 
 
 def is_reserved_title(title):
@@ -1223,8 +1267,8 @@ def apply_mark(line, mark, today=None):
         if sig in (EVENT_MARK, SCHEDULED_MARK, MIGRATED_MARK):  # only the star changes: nothing is filed twice
             return [f"{indent}{star}{sig} {body}"], None, ""
         mark = sig or TASK_MARK
-    elif mark == DONE_MARK and sig == DONE_MARK:  # × again: open it back up
-        mark = TASK_MARK
+    elif mark == DONE_MARK and sig == DONE_MARK:  # done already: nothing to change
+        return [line], None, ""
     if mark in (TASK_MARK, NOTE_MARK):
         return [f"{indent}{star}{mark} {bullet_link(body, today, dates=mark == TASK_MARK)}"], None, ""
     if mark == DONE_MARK:
@@ -1465,8 +1509,6 @@ def bucket_tasks(tasks, today=None):
             buckets["Today"].append(t)
         else:
             buckets["Upcoming"].append(t)
-    for b in buckets.values():
-        b.sort(key=lambda t: not t.get("priority"))  # * first, the rest in the order they were
     return buckets
 
 
@@ -1728,13 +1770,8 @@ def delete_inbox_item(item, vault=None):
 
 def classify_as_task(item, due, vault=None):
     vault = vault or VAULT
-    text = item["text"]
-    if due is None:  # 'call the bank fri': the date in the text is the due date
-        text, d = trailing_date(text)
-        due = d.isoformat() if d and text else None
-        text = text or item["text"]
     suffix = f" due:{due}" if due else ""
-    return _rewrite_inbox_line(item, f"{TASK_MARK} {bullet_link(text, dates=False)}{suffix}", vault)
+    return _rewrite_inbox_line(item, f"{TASK_MARK} {bullet_link(item['text'], dates=False)}{suffix}", vault)
 
 
 def classify_as_event(item, event_date, event_time, vault=None):
@@ -2117,123 +2154,6 @@ def install_update_from(image, dest=None):
         shutil.rmtree(work, ignore_errors=True)
 
 
-# ---------- citations: give a title or a web address, get a formatted reference ----------
-
-def _initials(given):
-    return " ".join(p[0].upper() + "." for p in re.split(r"[\s.]+", given) if p)
-
-
-def _authors(names):
-    """APA-style 'Smith, J. A., Lee, K., & Park, R.' from (family, given) pairs."""
-    out = [f"{fam}, {_initials(giv)}".rstrip(", ") for fam, giv in names if fam]
-    return ", ".join(out[:-1]) + (", & " if len(out) > 1 else "") + out[-1] if out else ""
-
-
-def format_crossref(msg):
-    year = ((msg.get("issued", {}).get("date-parts") or [[None]])[0] or [None])[0]
-    who = _authors([(a.get("family", a.get("name", "")), a.get("given", "")) for a in msg.get("author", [])])
-    journal = html.unescape((msg.get("container-title") or [""])[0])
-    where = f"*{journal}*" if journal else ""
-    if msg.get("volume"):
-        where += f", {msg['volume']}" + (f"({msg['issue']})" if msg.get("issue") else "")
-    if msg.get("page"):
-        where += f", {msg['page']}"
-    title = html.unescape((msg.get("title") or [""])[0]).strip().rstrip(".")
-    return " ".join(p for p in [who, f"({year or 'n.d.'}).", f"{title}.", where + "." if where else "",
-                                f"https://doi.org/{msg['DOI']}"] if p)
-
-
-def format_openlibrary(doc):
-    names = [(w[-1], " ".join(w[:-1])) for a in doc.get("author_name", []) if (w := a.split())]
-    pub = (doc.get("publisher") or [""])[0]
-    return " ".join(p for p in [_authors(names), f"({doc.get('first_publish_year') or 'n.d.'}).",
-                                f"*{html.unescape(doc.get('title', '')).strip()}*.", f"{pub}." if pub else ""] if p)
-
-
-def format_web(page, url, today=None):
-    meta = {}
-    for tag in re.findall(r"<meta\b[^>]*>", page, re.I):
-        a = {k.lower(): html.unescape(v) for k, _, v in re.findall(r"""([\w:-]+)\s*=\s*(["'])(.*?)\2""", tag)}
-        if key := a.get("property") or a.get("name"):
-            meta.setdefault(key.lower(), a.get("content", ""))
-    m = re.search(r"<title[^>]*>(.*?)</title>", page, re.S | re.I)
-    host = urllib.parse.urlsplit(url).hostname or url
-    title = " ".join((meta.get("og:title") or (html.unescape(m.group(1)) if m else "")).split()) or host
-    who = meta.get("author") or ""
-    who = "" if who.startswith("http") else who.strip()
-    year = re.match(r"\d{4}", meta.get("article:published_time") or meta.get("date") or meta.get("pubdate") or "")
-    when = f"({year.group() if year else 'n.d.'})"
-    title = title.rstrip(".")
-    lead = f"{who}. {when}. {title}." if who else f"{title}. {when}."
-    today = today or date.today()
-    return f"{lead} {meta.get('og:site_name') or host}. {url} (accessed {today.strftime('%B')} {today.day}, {today.year})"
-
-
-def format_youtube(info, url):
-    return f"{info.get('author_name', 'Unknown channel')}. (n.d.). *{info.get('title', '').strip()}* [Video]. YouTube. {url}"
-
-
-def _get(url, timeout, limit=400_000):
-    req = urllib.request.Request(url, headers={"User-Agent": "SimpleBrain-citations/1.0"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return r.read(limit).decode("utf-8", errors="replace")
-
-
-def rank_by_title(query, items):
-    """Source records, closest title to the query first; ties go to records that name an author."""
-    def key(x):
-        t = x.get("title") or ""
-        t = t[0] if isinstance(t, list) else t
-        return (-difflib.SequenceMatcher(None, query.lower(), html.unescape(t).lower()).ratio(),
-                not (x.get("author") or x.get("author_name")))
-    return sorted(items, key=key)
-
-
-def find_sources(query, timeout=15):
-    """Candidate reference lines for a web address (one) or an article/book title (up to a few,
-    for the user to choose from). Raises ValueError with a plain-English reason."""
-    q = query.strip()
-    try:
-        if re.match(r"https?://", q, re.I):  # not file:// - urlopen would read local files
-            if (urllib.parse.urlsplit(q).hostname or "").removeprefix("www.").removeprefix("m.") in ("youtube.com", "youtu.be"):
-                info = json.loads(_get("https://www.youtube.com/oembed?format=json&url=" + urllib.parse.quote(q, safe=""), timeout))
-                return [format_youtube(info, q)]
-            return [format_web(_get(q, timeout), q)]
-        if not q or re.match(r"[a-z][a-z0-9+.-]*://", q, re.I):
-            raise ValueError("Type an article or book title, or paste a web address starting with http.")
-        found, errors = [], []
-        # Ask for more than shown, then put the closest titles first (the sources' own order often isn't).
-        for url, pick, fmt in (
-            ("https://api.crossref.org/works?rows=12&select=DOI,title,author,issued,container-title,volume,issue,page&query.title="
-             + urllib.parse.quote(q), lambda d: d["message"]["items"], format_crossref),
-            ("https://openlibrary.org/search.json?limit=12&fields=title,author_name,first_publish_year,publisher&title="
-             + urllib.parse.quote(q), lambda d: d["docs"], format_openlibrary),
-        ):
-            try:
-                found.append([fmt(x) for x in rank_by_title(q, pick(json.loads(_get(url, timeout))))[:4]])
-            except Exception as e:
-                errors.append(e)
-        if len(errors) == 2:
-            raise ValueError(_lookup_error(errors[0]))
-        out = list(dict.fromkeys(c for row in itertools.zip_longest(*found) for c in row if c))  # alternate articles/books
-        if not out:
-            raise ValueError("No article or book found with that title.")
-        return out
-    except ValueError:
-        raise
-    except Exception as e:  # offline, page not found, timeout
-        raise ValueError(_lookup_error(e)) from e
-
-
-def _lookup_error(e):
-    """What the user reads when a source lookup fails: no library error text."""
-    if isinstance(e, urllib.error.HTTPError):
-        return f"The site answered with an error ({e.code}). Check the address and try again."
-    if isinstance(e, (urllib.error.URLError, OSError)):
-        return "Couldn't connect. Check your internet connection and try again."
-    return f"Could not look that up ({e})."
-
-
 # ---------- self-test (no UI/network needed) ----------
 
 def selftest():
@@ -2314,7 +2234,7 @@ def selftest():
     assert apply_mark("call the bank fri", TASK_MARK, sun) == (["• [[call the bank]] due:2026-11-06"], None, "")
     assert apply_mark("  - [ ] sub", NOTE_MARK, sun)[0] == ["  – [[sub]]"] and apply_mark("", TASK_MARK, sun)[0] == [""]
     assert apply_mark("• [[a]] due:2026-11-02", DONE_MARK, sun)[0] == ["× [[a]] due:2026-11-02"]
-    assert apply_mark("× [[a]]", DONE_MARK, sun)[0] == ["• [[a]]"]  # × again opens it
+    assert apply_mark("× [[a]]", DONE_MARK, sun)[0] == ["× [[a]]"]  # × again: stays done
     assert apply_mark("* • [[a]] due:2026-11-01", MIGRATED_MARK, sun)[0] == ["> [[a]] due:2026-11-01", "* • [[a]] due:2026-11-02"]
     assert apply_mark("- buy milk", PRIORITY_MARK, sun)[0] == ["* • [[buy milk]]"] and apply_mark("* • [[a]]", PRIORITY_MARK, sun)[0] == ["• [[a]]"]
     lines, ev, _ = apply_mark("• [[a]] due:2026-11-04", SCHEDULED_MARK, sun)
@@ -2331,25 +2251,6 @@ def selftest():
     v, o = os.path.abspath("v"), os.path.abspath("o")
     assert file_line(os.path.join(v, "sub", "a.pdf"), v) == "file:: sub/a.pdf" and file_line(os.path.join(o, "a.pdf"), v) == "file:: " + os.path.join(o, "a.pdf")
     assert resolve_file("sub/a.pdf", v) == os.path.join(v, "sub/a.pdf") and resolve_file(os.path.join(o, "a.pdf"), v) == os.path.join(o, "a.pdf")
-    assert format_crossref({"DOI": "10.1/x", "author": [{"family": "Smith", "given": "Jane Ann"}, {"family": "Lee", "given": "Kim"}], "title": ["Sleep and memory"],
-                            "issued": {"date-parts": [[2019, 3]]}, "container-title": ["Nature"], "volume": "5", "issue": "2", "page": "10-20"}) \
-        == "Smith, J. A., & Lee, K. (2019). Sleep and memory. *Nature*, 5(2), 10-20. https://doi.org/10.1/x"
-    ranked = rank_by_title("Thinking, Fast and Slow", [{"title": "Study guide for Thinking, Fast and Slow: a long subtitle"},
-             {"title": "Thinking, Fast and Slow", "author_name": ["D. Kahneman"]}, {"title": "Fast and Slow Thinking"}])
-    assert [x["title"] for x in ranked][0] == "Thinking, Fast and Slow"
-    assert format_crossref({"DOI": "10.1/y", "title": ["Untitled study"]}) == "(n.d.). Untitled study. https://doi.org/10.1/y"
-    assert format_openlibrary({"title": "Atomic Habits", "author_name": ["James Clear"], "first_publish_year": 2018, "publisher": ["Avery"]}) \
-        == "Clear, J. (2018). *Atomic Habits*. Avery."
-    page = '<meta property="og:title" content="Sleep &amp; you"><meta name="author" content="Ann Lee"><meta property="article:published_time" content="2021-05-02T10:00"><title>x</title>'
-    assert format_web(page, "https://x.org/p", date(2026, 10, 15)) == "Ann Lee. (2021). Sleep & you. x.org. https://x.org/p (accessed October 15, 2026)"
-    assert format_web("<title>Plain\n page</title>", "https://x.org/p", date(2026, 10, 15)) == "Plain page. (n.d.). x.org. https://x.org/p (accessed October 15, 2026)"
-    assert format_youtube({"title": "How sleep works", "author_name": "SciShow"}, "https://youtu.be/a") == "SciShow. (n.d.). *How sleep works* [Video]. YouTube. https://youtu.be/a"
-    for bad in ("", "file:///etc/passwd"):
-        try:
-            find_sources(bad)
-            raise AssertionError(bad)
-        except ValueError:
-            pass
     with tempfile.TemporaryDirectory() as d:  # broken links, and rename rewriting every link to the note
         write_note("Home.md", "# Home\n[[Plan]] [[Inbox]] [[Typo]]\n", d)
         write_note("Plan.md", "# Plan\nsee [[ Plan ]] and [[Other]] and [[Plan]]\nt call\n", d)
@@ -2786,14 +2687,12 @@ def selftest():
         assert is_safe_note_title("Q3: plan") is False and is_safe_note_title("a\\b") is False
         assert is_safe_note_title("trailing dot.") is False
         assert is_safe_note_title(".hidden") is False and is_safe_note_title("a.b") is True
-        assert all(is_reserved_title(x) for x in ("Inbox", "calendar", " Recommendations ", "habits - Answers"))
+        assert all(is_reserved_title(x) for x in ("Inbox", "calendar", "habits - Answers")) and not is_reserved_title("Recommendations")
         assert not is_reserved_title("Inbox notes") and not is_reserved_title("Weekly Review")
         assert expand_shorthand("c 12-31-2099 25:00 dinner", date(2026, 1, 1))[3][0].endswith("isn't a time (e.g. 14:30 or 2:30pm)")
         assert expand_shorthand("c 12-31-2099 25:00 dinner", date(2026, 1, 1))[2] == []
         assert expand_shorthand("c 12-31-2099 2pm dinner", date(2026, 1, 1))[2] == [("2099-12-31", "14:00", "[[dinner]]")]
         assert expand_shorthand("c 12-31-2099 9 dinner", date(2026, 1, 1))[2] == [("2099-12-31", None, "[[9 dinner]]")]
-        assert "internet" in _lookup_error(urllib.error.URLError("refused")) and "404" in _lookup_error(
-            urllib.error.HTTPError("u", 404, "nf", None, None))
 
         # notes are UTF-8 on every OS (Windows' default encoding would mangle these)
         write_note("Unicode.md", "café — naïve 🚀\n", d)

@@ -63,7 +63,7 @@ def main():
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QApplication
     app = QApplication([])
-    core.save_settings({"tour_done": "yes", "recommendations": "off"})
+    core.save_settings({"tour_done": "yes"})
     # the vault is written in the older 't …' form: the first start after the update makes it bullets, once
     timed("one-time move to bullets (3,000 notes, first start after the update)", core.expand_shorthand_in_vault, 20.0)
     w = timed("start-up", lambda: A.SimpleBrain(), 6.0)
@@ -105,7 +105,6 @@ def main():
     timed("moving through 200 task rows", ticks, 2.0)
     w.capture.setText("guitar")
     timed("search as you type", w.run_search, 1.0)
-    timed("Spread out", w.on_spread_out, 6.0)
     timed("Money window", lambda: w.open_money().close(), 2.0)
     # odd files and bad input: none of these may raise
     v = core.VAULT

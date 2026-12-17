@@ -28,14 +28,12 @@ from PySide6.QtWidgets import (
 
 import simplebrain_core as core
 import simplebrain_dataview as dv
-import simplebrain_day as workday
 import simplebrain_desk as desk
 import simplebrain_drop as drop
 import simplebrain_find as find
 import simplebrain_budget as budget
 import simplebrain_glass as glass
 import simplebrain_money as money
-import simplebrain_habits as habits
 import simplebrain_links as linking
 import simplebrain_mail as mail
 import simplebrain_mailwin as mailwin
@@ -45,7 +43,6 @@ import simplebrain_update as updater
 import simplebrain_watch as watch
 import simplebrain_publish as pub
 import simplebrain_setup as setup
-import simplebrain_recommend as reco
 import simplebrain_sync as devsync
 
 
@@ -78,9 +75,7 @@ class Bridge(QObject):
     (Qt queues cross-thread signal delivery onto the receiver's thread)."""
     ics_fetched = Signal(object, bool)
     publish_done = Signal(str)  # "" on success, else why the website update failed
-    reco_done = Signal(str, str)  # vault it was built for, result
     update_done = Signal(str)  # "" on success, else why it failed
-    cite_found = Signal(object, str)  # candidate reference lines, or [] and why the lookup failed
     sync_status = Signal(object)  # {"state", "message", "time"} from the device-sync thread
     sync_paired = Signal(str)  # "" once a device was added, else why it wasn't
     run_ui = Signal(object)  # (fn, box): run fn on the UI thread and hand its result back
@@ -438,8 +433,9 @@ class GraphView(QWidget):
 class Tour(QWidget):
     """The tutorial: dims the window, rings one part at a time, says what it is for and has you do one real thing.
     A step with a check (`{"check": ...}`) opens a hole in the dimming so that part can be used, and Next waits until
-    the thing is done. `required` (first launch, and after an update that changed it): no Skip, no Esc, the window
-    can't be closed or left until the last step. From the How to button it is a replay: Skip, Esc and Next always work.
+    the thing is done. `required` (first launch, and after an update that changed it): no Esc, and the window can't be
+    closed or left until the last step, but Skip step and Skip tutorial are always there. From the How to button it is
+    a replay: Esc and Next always work too.
     Step: (title, text, widgets, try line[, {"start": fn() -> base, "check": fn(base) -> bool, "focus": widget}])."""
 
     def __init__(self, window, steps, required=False):
@@ -464,10 +460,11 @@ class Tour(QWidget):
         lay.addWidget(self.try_it)
         buttons = QHBoxLayout()
         buttons.addWidget(self.count, 1)
-        self.skip_button = QPushButton("Skip")
-        self.skip_button.setVisible(not required)
+        self.skip_button = QPushButton("Skip tutorial")  # closes it for good; How to replays it
+        self.skip_step_button = QPushButton("Skip step")
         self.back_button, self.next_button = QPushButton("Back"), QPushButton("Next")
-        for b, slot in ((self.skip_button, self.finish), (self.back_button, self.back), (self.next_button, self.next)):
+        for b, slot in ((self.skip_button, self.finish), (self.skip_step_button, self.skip_step), (self.back_button, self.back),
+                        (self.next_button, self.next)):
             b.setFocusPolicy(Qt.NoFocus)  # the keys go to the tour itself, so Enter never "presses" a hidden button twice
             b.clicked.connect(lambda *_, f=slot: f())
             buttons.addWidget(b)
@@ -619,6 +616,16 @@ class Tour(QWidget):
     def next(self):
         if self.required and self.waiting():
             return
+        if self.i == len(self.steps) - 1:
+            self.finish()
+        else:
+            self.i += 1
+            self.show_step()
+
+    def skip_step(self):
+        """On to the next step without doing this one."""
+        self.passed.add(self.i)
+        self.poll.stop()
         if self.i == len(self.steps) - 1:
             self.finish()
         else:
@@ -882,9 +889,7 @@ class SimpleBrain(QMainWindow):
         self._disk_text = ""  # the open note as last read from or written to disk
         self.bridge = Bridge()
         self.bridge.ics_fetched.connect(self.on_ics_fetched)
-        self.bridge.reco_done.connect(self.on_reco_done)
         self.bridge.update_done.connect(self.on_update_done)
-        self.bridge.cite_found.connect(self.on_cite_found)
         self.bridge.sync_status.connect(self.on_sync_status)
         self.bridge.sync_paired.connect(self.on_sync_paired)
         self.bridge.run_ui.connect(self._run_ui)
@@ -964,7 +969,6 @@ class SimpleBrain(QMainWindow):
         self._today_timer.start()
         self.open_note("Home.md")
         self.apply_theme()  # Glass needs the panels built
-        self.start_recommendations()
         self.start_update_check()
         self.start_watch()
         self.start_drop()
@@ -1089,7 +1093,6 @@ class SimpleBrain(QMainWindow):
                 act.setShortcut(key)
             act.triggered.connect(lambda *_, s=slot: s())
             file_menu.addAction(act)
-        file_menu.insertAction(file_menu.actions()[-1], self._recommendations_action())
         web = QAction("&Website (connect yours)…", self)
         web.triggered.connect(lambda *_: self.on_website_setup())
         file_menu.insertAction(file_menu.actions()[-1], web)
@@ -1108,14 +1111,6 @@ class SimpleBrain(QMainWindow):
         help_menu = m.addMenu("&Help")
         help_menu.addAction("Take the &tour").triggered.connect(lambda *_: self.start_tour())
         help_menu.addAction("&About SimpleBrain").triggered.connect(lambda *_: self.show_about())
-
-    def _recommendations_action(self):
-        act = QAction("Book &recommendations (uses Open Library)", self)
-        act.setCheckable(True)
-        act.setChecked(core.load_settings().get("recommendations") == "on")
-        act.toggled.connect(self.on_toggle_recommendations)
-        self.recommendations_action = act
-        return act
 
     def apply_theme(self, mode="glass"):
         """One look: Glass (warm dark, one gold accent). There is no theme to pick, so nothing can switch it."""
@@ -1215,8 +1210,8 @@ class SimpleBrain(QMainWindow):
             self.switch_vault(path)
 
     def switch_vault(self, path):
-        """Move the whole app to another notes folder: notes, tasks, inbox, calendar settings and
-        recommendations all live inside it, so they come along. An empty folder can be filled with a
+        """Move the whole app to another notes folder: notes, tasks, inbox and calendar settings
+        all live inside it, so they come along. An empty folder can be filled with a
         copy of the current notes (the originals stay where they were)."""
         path, old = os.path.abspath(path), core.VAULT
         if os.path.normcase(path) == os.path.normcase(old):
@@ -1252,13 +1247,6 @@ class SimpleBrain(QMainWindow):
         self.graph.center = "Home.md"
         self.graph.recompute()
         self.open_note("Home.md")
-        self.start_recommendations()
-
-    # -- recommendations (background; see simplebrain_recommend) --
-    def on_toggle_recommendations(self, on):
-        self.save_setting("recommendations", "on" if on else "off")
-        if on:
-            self.start_recommendations()
 
     def save_setting(self, key, value):
         try:
@@ -1267,46 +1255,6 @@ class SimpleBrain(QMainWindow):
             core.save_settings(data)
         except OSError:  # read-only drive: the choice just isn't remembered
             pass
-
-    def start_recommendations(self):
-        """Rebuild Recommendations.md off the UI thread. Nothing happens (and nothing is sent) until
-        the vault holds a book note and the user has said yes once."""
-        vault = core.VAULT
-        if not reco.books(vault):
-            return
-        setting = core.load_settings().get("recommendations")
-        if setting is None:
-            yes = QMessageBox.question(
-                self, APP_NAME,
-                "SimpleBrain can suggest books based on the keywords in your Learning notes.\n\n"
-                "It sends only those keywords, one at a time, to openlibrary.org (a free public library "
-                "catalog). Your notes and titles are never sent.\n\nTurn book recommendations on?"
-            ) == QMessageBox.Yes
-            setting = "on" if yes else "off"
-            self.save_setting("recommendations", setting)
-            self.recommendations_action.blockSignals(True)
-            self.recommendations_action.setChecked(yes)
-            self.recommendations_action.blockSignals(False)
-        if setting != "on":
-            return
-
-        def work():
-            try:
-                result = reco.refresh(vault)
-            except Exception as e:  # never let the helper take the app down
-                result = f"error: {e}"
-            self.bridge.reco_done.emit(vault, result)
-        threading.Thread(target=work, daemon=True).start()
-
-    def on_reco_done(self, vault, result):
-        if vault != core.VAULT or not (result.startswith("ok") or result == "failed"):
-            return  # switched folders meanwhile, or nothing changed on disk
-        self.refresh_notes_list()
-        self.graph.recompute()
-        self.refresh_dataview()
-        if self.current_note == reco.OUT_NAME and os.path.exists(os.path.join(core.VAULT, reco.OUT_NAME)):
-            self._disk_text = core.read_note(reco.OUT_NAME)
-            self.editor.setPlainText(self._disk_text)  # generated note: no edits to lose
 
     # -- updates install themselves (simplebrain_update): no question, no click --
     def start_update_check(self):
@@ -1408,33 +1356,7 @@ class SimpleBrain(QMainWindow):
         args = args if getattr(sys, "frozen", False) else [os.path.abspath(__file__), *args]
         os.execv(exe, [exe, *args])
 
-    def on_cite(self):
-        query = self.ask_text("Cite source", "Article or book title, or a web address:")
-        if not query or not query.strip():
-            return
-        self.save_status.setText("Looking up source…")
-
-        def work():
-            try:
-                self.bridge.cite_found.emit(core.find_sources(query), "")
-            except ValueError as e:
-                self.bridge.cite_found.emit([], str(e))
-        threading.Thread(target=work, daemon=True).start()
-
-    def on_cite_found(self, refs, error):
-        self.save_status.setText("")
-        if error:
-            QMessageBox.warning(self, APP_NAME, error)
-            return
-        if len(refs) > 1:  # a title can match several works: the user picks, never a silent guess
-            ref, ok = QInputDialog.getItem(self, "Cite source", "Which one?", refs, 0, False)
-            if not ok:
-                return
-        else:
-            ref = refs[0]
-        self.editor.textCursor().insertText(ref)  # at the cursor, where the user was writing
-
-    # -- the watcher (simplebrain_watch): drift, time left, the day's three, the score --
+    # -- the watcher (simplebrain_watch): drift, time left --
     def start_watch(self):
         self.watch_state = {"day": {**watch.load_day(date.today()), "date": date.today().isoformat()}}
         self.cards = []  # the cards showing, so a second nudge never stacks on the first
@@ -1482,27 +1404,7 @@ class SimpleBrain(QMainWindow):
         if event:
             self.watch_event(event, title)
         elif not quiet:
-            self.follow_up(now)
             self.check_mail(now)
-
-    def follow_up(self, now=None):
-        """An hour after an event with someone ([[Dad]] in its title): how did it go? One line, dated, into their note."""
-        day = self.watch_state["day"]
-        try:
-            ups = workday.follow_ups(now=now, asked=day.get("asked", []))
-        except (OSError, ValueError):
-            return
-        if not ups or any(c.isVisible() for c in self.cards if not self._card_gone(c)):
-            return
-        up = ups[0]
-        day.setdefault("asked", []).append(up["key"])
-
-        def save(c, note=up["note"]):
-            if c.entry.text().strip():
-                self.edit_in_file(note + ".md", lambda: workday.log_contact(note, c.entry.text()))
-                self.save_status.setText(f"Saved to {html.escape(note)}: it counts as your last check-in.")
-        self.card(f"<b>How did it go?</b><br>{html.escape(up['title'])}", [("Save to their note", save)],
-                  entry="one line: what you talked about, what's next", seconds=900)
 
     @staticmethod
     def _card_gone(c):
@@ -1541,31 +1443,20 @@ class SimpleBrain(QMainWindow):
         return core.REPEAT_RE.sub("", core.DUE_RE.sub("", items[0]["text"])).strip() if items else None
 
     def watch_event(self, event, title=""):
-        if event in ("nudge", "welcome", "stretch") and watch.nudges_off():
-            return  # `nudges:: off` in Home: no drift, welcome-back or stand-up cards
+        if event == "nudge" and watch.nudges_off():
+            return  # `nudges:: off` in Home: no drift card
         first = self.first_thing()
-        day = self.watch_state["day"]
         if event == "nudge":
             where = html.escape(watch.drift_label(title, watch.home_words()))
             self.card(f"<b>Ten minutes on {where}.</b>" + (f"<br>Up first today: {html.escape(first)}" if first else ""),
                       [("Taking a break", lambda c: watch.snooze(self.watch_state, datetime.now())),
                        ("Back to it", lambda c: self.back_to_it())])
-        elif event == "welcome" and first and os.path.exists(os.path.join(core.VAULT, today_note.note_name())):
-            self.back_to_it()
-            self.card(f"<b>Welcome back.</b><br>Up first: {html.escape(first)}", [("OK", lambda c: None)], seconds=20)
         elif event == "wrap_up":
             self.save_current()
-            self.card("<b>10 minutes of computer time left.</b> Everything is saved.<br>"
-                      f"{watch.score_line(day, day.get('three'), day.get('done'))}<br><br>Where did you stop? "
+            self.card("<b>10 minutes of computer time left.</b> Everything is saved.<br><br>Where did you stop? "
                       "Tomorrow's Today opens with it.",
                       [("Save for tomorrow", lambda c: c.entry.text().strip() and watch.park(c.entry.text()))],
                       entry="e.g. Study Group lesson 3, stopped at lists", seconds=600)
-        elif event == "stretch":
-            self.card("<b>90 minutes straight.</b><br>Stand up, drink some water, look out a window for five minutes. "
-                      "Everything is saved.", [("Back in 5", lambda c: watch.snooze(self.watch_state, datetime.now(), 300))],
-                      seconds=120)
-        elif event == "all_done":
-            self.card("<b>All three done.</b><br>The rest of the day is yours.", [("Nice", lambda c: None)], seconds=30)
 
     def back_to_it(self):
         """'Back to it': SimpleBrain up on Today with the first thing's file or card open beside it."""
@@ -1575,29 +1466,9 @@ class SimpleBrain(QMainWindow):
         if first:
             self.open_beside(first)
 
-    def check_three(self):
-        """The supervisor's part: the day's three things are fixed at the first Today of the day; each one that's
-        no longer open counts as done (ticked here, or marked Done in the plan workbook)."""
-        day = self.watch_state["day"]
-        try:
-            plan = today_note.plan_path() or ""
-            if not day.get("three") or day.get("plan", plan) != plan:  # the plan turned off or moved: its actions
-                day["three"] = [t["text"] for t in today_note.today_items()]  # left the list, they weren't done
-                day["plan"], day["done"] = plan, []
-            if not day["three"]:
-                return
-            before = len(day.get("done", []))
-            day["done"] = watch.done_of_three(day["three"], today_note.open_texts(), day.get("ticked_texts", []))
-            watch.save_day(date.fromisoformat(day["date"]), day)
-        except (OSError, ValueError):
-            return
-        self.show_watch_line()
-        if len(day["done"]) == len(day["three"]) > before:  # no count on the way: the tick itself says done
-            self.watch_event("all_done")
-
     # -- money, forward (simplebrain_budget + simplebrain_money) --
     def budget_now(self):
-        return budget.load(plan=today_note.plan_path())
+        return budget.load()
 
     def update_money_button(self):
         if not os.path.exists(os.path.join(core.VAULT, budget.NOTE)):
@@ -1642,7 +1513,6 @@ class SimpleBrain(QMainWindow):
 
     def open_web_app(self, name, url):
         """The account in its own window; if it's already open, brought up instead of a second copy."""
-        habits.record("url", name, url)
         open_ = [w for w, t in desk.windows().items() if name.lower() in t.lower()]
         if open_:
             desk.activate(open_[0])
@@ -1744,8 +1614,6 @@ class SimpleBrain(QMainWindow):
             self.para = None
             return
         self._watch_drop()
-        if drop.downloads_on(was_yours=self.para_yours) and core.load_settings().get("downloads_filed") != date.today().isoformat():
-            QTimer.singleShot(60000, self.file_downloads)  # once a day, after start-up has settled
 
     def _watch_drop(self):
         """Watch the Drop folder once it exists (the system tells us; nothing polls)."""
@@ -1761,22 +1629,21 @@ class SimpleBrain(QMainWindow):
             QDesktopServices.openUrl(QUrl.fromLocalFile(drop.drop_dir(self.para)))
             self._watch_drop()
 
-    def file_paths(self, paths, note=None, quiet=False):
+    def file_paths(self, paths, note=None):
         """File these off the UI thread (a folder onto another drive takes a while), then say where each went.
         A dropped Markdown file also becomes a note (unless you have one by that name: yours is never replaced)."""
         if not self.para or not paths:
             return
         self.save_current()
-        if not quiet:
-            added = self.add_dropped_notes(paths)
-            if added:
-                self.refresh_notes_list()
-                self.refresh_tasks()
-                self.refresh_calendar()
-                self.graph.recompute()
-                self.update_money_button()
-                self.sync_web_apps()
-                self.save_status.setText("New notes: " + html.escape(", ".join(added)))
+        added = self.add_dropped_notes(paths)
+        if added:
+            self.refresh_notes_list()
+            self.refresh_tasks()
+            self.refresh_calendar()
+            self.graph.recompute()
+            self.update_money_button()
+            self.sync_web_apps()
+            self.save_status.setText("New notes: " + html.escape(", ".join(added)))
 
         def work():
             try:
@@ -1786,7 +1653,7 @@ class SimpleBrain(QMainWindow):
                 self.bridge.run_ui.emit((lambda: self.save_status.setText(f"Couldn't file that: {html.escape(why)}"),
                                          {"done": threading.Event()}))
                 return
-            self.bridge.run_ui.emit((lambda: self.on_filed(done, quiet), {"done": threading.Event()}))
+            self.bridge.run_ui.emit((lambda: self.on_filed(done), {"done": threading.Event()}))
         threading.Thread(target=work, daemon=True).start()
 
     def add_dropped_notes(self, paths):
@@ -1807,19 +1674,10 @@ class SimpleBrain(QMainWindow):
             added.append(title)
         return added
 
-    def on_filed(self, done, quiet=False):
+    def on_filed(self, done):
         if not done:
             return
-        if not quiet:
-            self.learned("drop")
-        sheets = [e["to"] for e in done if budget.is_budget_file(e["to"]) and not quiet]
-        if sheets:  # a bank export or the plan workbook: today's cash comes from it, where it now lives
-            try:
-                budget.link_file(sheets[0])
-                self.refresh_notes_list()
-                self.update_money_button()
-            except OSError:
-                pass
+        self.learned("drop")
         if self.current_note and any(e.get("note") and e["note"] + ".md" == self.current_note for e in done):
             self.reconcile_outside()  # its new file:: line shows at once
         self.render_links()
@@ -1829,8 +1687,6 @@ class SimpleBrain(QMainWindow):
         more = f"<br>…and {len(done) - 5} more" if len(done) > 5 else ""
         msg = f"Filed {len(done)}: " + ", ".join(os.path.basename(e["to"]) for e in done[:3])
         self.save_status.setText(html.escape(msg))
-        if quiet:
-            return
         self.card(f"<b>Filed {len(done)}</b><br>{lines}{more}",
                   [("Undo", lambda c, d=done: self.undo_filed(d)),
                    ("Open folder", lambda c, d=done: QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.dirname(d[0]["to"]))))],
@@ -1845,10 +1701,6 @@ class SimpleBrain(QMainWindow):
     def file_drop_folder(self):
         if self.para and os.path.isdir(os.path.join(self.para, drop.DROP)):
             self.file_paths(drop.drop_folder_items(self.para))
-
-    def file_downloads(self):
-        self.save_setting("downloads_filed", date.today().isoformat())
-        self.file_paths(drop.settled_downloads(), quiet=True)
 
     def _local_paths(self, e):
         md = e.mimeData()
@@ -1877,14 +1729,14 @@ class SimpleBrain(QMainWindow):
     def run_search(self):
         text = self.capture.text().strip()
         if not self.is_search(text):
-            self.results.hide()  # a 't …' / 'c …' / 'i …' line is a capture, not a search
+            self.results.hide()  # an 'i …' line goes to the Inbox, not a search
             return
         self._search_seq += 1
         seq, vault, index = self._search_seq, core.VAULT, self.index.ensure()
 
         def work():
             try:
-                hits = find.search(text, vault, index=index, limit=7, habits=habits.boost())
+                hits = find.search(text, vault, index=index, limit=7)
             except Exception:
                 hits = []
             self.bridge.run_ui.emit((lambda: self.show_results(seq, text, hits), {"done": threading.Event()}))
@@ -1912,7 +1764,7 @@ class SimpleBrain(QMainWindow):
         self.results.raise_()
 
     def is_search(self, text):
-        return len(text) >= 2 and not core.SHORTHAND_RE.match(text) and not text.startswith("t ")
+        return len(text) >= 2 and not text.startswith("i ")
 
     def eventFilter(self, obj, e):
         if hasattr(self, "link_popup") and obj is self.editor and e.type() == e.Type.KeyPress and self.link_popup.isVisible():
@@ -1939,8 +1791,7 @@ class SimpleBrain(QMainWindow):
             # Enter beat the background search: answer now, so a search never lands in the Inbox by accident
             self._search_timer.stop()
             self._search_seq += 1
-            self.show_results(self._search_seq, t, find.search(t, index=self.index.ensure(), limit=7,
-                                                               habits=habits.boost()))
+            self.show_results(self._search_seq, t, find.search(t, index=self.index.ensure(), limit=7))
             self.on_result(self.results.currentRow())
             return True
         if obj is self.capture and e.type() == e.Type.KeyPress and self.results.isVisible():
@@ -1962,8 +1813,8 @@ class SimpleBrain(QMainWindow):
             return
         kind, label, _, target = self._hits[i]
         self.results.hide()
-        if kind in ("note", "app", "file"):
-            habits.record(kind, label, os.path.join(core.VAULT, target) if kind == "note" else target)
+        if kind == "file":
+            today_note.record_open(target)
         if kind == "capture":
             self.on_capture()
             return
@@ -2021,33 +1872,10 @@ class SimpleBrain(QMainWindow):
         self.capture.clear()
 
     def on_capture(self):
-        """Enter: a thought waits in the Inbox to be decided later. The bullet buttons beside the bar (capture_as)
-        file it at once; the older 't call the bank fri' and 'c tomorrow 2pm dentist' still work the same way."""
+        """Enter: a thought waits in the Inbox to be decided later ('i …' too). The bullet buttons beside the bar
+        (capture_as) file it at once."""
         text = self.capture.text().strip()
         if not text:
-            return
-        if text.startswith("t ") and text[2:].strip():
-            what, due = core.trailing_date(text[2:].strip())
-            core.add_task(what, due)
-            self.learned("bar_task")
-            self.capture.clear()
-            self.refresh_tasks()
-            self.save_status.setText(f"Task: {html.escape(what)}" + (f" · due {due.strftime('%a %b')} {due.day}" if due else ""))
-            return
-        if text.startswith("c "):
-            _, _, events, problems = core.expand_shorthand(text)
-            if problems or not events:  # said in the status line; the text stays in the bar to fix (no box to click)
-                self.save_status.setText(f"<span style='color:#ff8a2a'>{html.escape(problems[0] if problems else 'Not an event')}</span>")
-                return
-            for d, t, title in events:
-                core.add_local_event_once(d, t, title)
-            self.learned("bar_event")
-            self.capture.clear()
-            self.refresh_calendar()
-            self.update_today()
-            d = core.parse_date(events[0][0])
-            self.save_status.setText(f"On the calendar: {html.escape(core.plain_links(events[0][2]))} · {d.strftime('%a %b')} {d.day}"
-                                     + (f" {events[0][1]}" if events[0][1] else ""))
             return
         core.add_inbox_item(text[2:].strip() if text.startswith("i ") else text)
         self.capture.clear()
@@ -2211,7 +2039,7 @@ class SimpleBrain(QMainWindow):
              "<b>return library books sat</b>, then press <b>• Task</b>.",
              {"start": tasks, "check": lambda n: tasks() > n, "focus": self.capture}),
             ("Tasks: tick it when it's done", "Every task from every note, by date: overdue, today, upcoming. "
-             "Ticking one marks it done in its note. If too much is due today, Spread out moves the extras.",
+             "Ticking one marks it done in its note.",
              lambda: panel(1), f"find <b>{self.PRACTICE_TASK}</b> in the list and tick its box.",
              {"start": practice, "check": lambda _: not any(t["text"].strip() == self.PRACTICE_TASK and not t["done"]
                                                              for t in core.parse_tasks()),
@@ -2247,8 +2075,7 @@ class SimpleBrain(QMainWindow):
              "on it and press <b>• Task</b> (Ctrl+1).",
              {"start": lambda: len(task_lines(text())), "check": lambda n: len(task_lines(text())) > n,
               "focus": self.editor}),
-            ("Under the note", "The links in this note, notes that link here, files, notes that mention it without "
-             "a link (one click links them) and related notes.",
+            ("Under the note", "The links in this note, notes that link here, and its files.",
              [self.links_scroll], "click the <b>[[Home]]</b> button in the Links row to go there.",
              {"start": note, "check": lambda old: self.current_note != old}),
             ("The graph", "Your notes as dots, the open one in the middle; lines are links. Click a dot to go there.",
@@ -2421,7 +2248,6 @@ class SimpleBrain(QMainWindow):
         # Web links, file:: paths and [[notes]] in the text open on a click, in their own windows.
         self.links = glass.LinkHighlighter(self.editor.document(), self.palette().link().color().name())
         glass.LinkClicks(self.editor, self.on_note_link)
-        QShortcut(QKeySequence("Ctrl+T"), self.editor, activated=self.insert_video_time)
         # Links follow typing (debounced), so a new [[link]] shows without reopening.
         self._links_timer = QTimer(self, singleShot=True, interval=300)
         self._links_timer.timeout.connect(self.render_links)
@@ -2442,12 +2268,9 @@ class SimpleBrain(QMainWindow):
         rows = QVBoxLayout(links_holder)
         rows.setContentsMargins(4, 2, 4, 2)
         self.links_row, self.backlinks_row, self.files_row = QHBoxLayout(), QHBoxLayout(), QHBoxLayout()
-        self.mentions_row, self.related_row = QHBoxLayout(), QHBoxLayout()  # simplebrain_links
         rows.addLayout(self.links_row)
         rows.addLayout(self.backlinks_row)
         rows.addLayout(self.files_row)
-        rows.addLayout(self.mentions_row)
-        rows.addLayout(self.related_row)
         scroll = QScrollArea()
         scroll.setWidget(links_holder)
         scroll.setWidgetResizable(True)
@@ -2464,7 +2287,6 @@ class SimpleBrain(QMainWindow):
         lay.addWidget(scroll)
         save_row = QHBoxLayout()
         save_row.addWidget(self._button("Save (Ctrl+S)", self.save_current))
-        save_row.addWidget(self._button("Cite source…", self.on_cite))
         save_row.addWidget(self._button("Link file…", self.on_link_file))
         self.save_status = QLabel()
         save_row.addWidget(self.save_status, 1)
@@ -2628,24 +2450,15 @@ class SimpleBrain(QMainWindow):
             return
         if not t["done"] and item.checkState() == Qt.Checked:
             self.learned("tick")
-            if hasattr(self, "watch_state"):
-                watch.tick_done(self.watch_state["day"])
         self.edit_in_file(t["file"], lambda: core.toggle_task(t))
         QTimer.singleShot(0, self.refresh_tasks)
         QTimer.singleShot(0, self.render_queries)
 
     def render_mentions(self):
-        """Mentioned in: notes that name this one without a link (click: it becomes a [[link]]). Related: notes
-        about the same things, not linked yet, with the words they share. Linked from: the line that links here.
-        All three read every note, so they're worked out in the background: opening a note never waits on them."""
+        """Linked from: the line that links here. It reads every note, so it's worked out in the background:
+        opening a note never waits on it."""
         self._mentions_note = note = self.current_note
         self._mentions_seq = getattr(self, "_mentions_seq", 0) + 1
-        for row in (self.mentions_row, self.related_row):
-            while row.count():
-                w = row.takeAt(0).widget()
-                if w:
-                    w.hide()
-                    w.deleteLater()
         if not note or not os.path.exists(os.path.join(core.VAULT, note)):
             return
         self._mentions_busy = True
@@ -2668,36 +2481,19 @@ class SimpleBrain(QMainWindow):
                 context = {}
                 for n, line in linking.backlinks_in_context(note, vault):
                     context.setdefault(n, []).append(line)
-                found = (context, linking.unlinked_mentions(note, vault), linking.related(note, vault))
+                found = (context,)
             except Exception:  # an odd note never takes the window down
-                found = ({}, [], [])
+                found = ({},)
             self.bridge.run_ui.emit((lambda: self.show_mentions(seq, note, *found), {"done": threading.Event()}))
         threading.Thread(target=work, daemon=True).start()
 
-    def show_mentions(self, seq, note, context, mentions, rel):
+    def show_mentions(self, seq, note, context):
         self._mentions_running = False
         if seq != self._mentions_seq or note != self.current_note:
             return  # another note was opened meanwhile
         self._mentions_busy = False
         self._backlink_lines = context
         self.show_backlink_lines()
-        title = core.note_title(note)
-        if mentions:
-            self.mentions_row.addWidget(QLabel("Mentioned in:"))
-            for n, i, line in mentions[:6]:
-                b = self._button(f"{core.note_title(n)}  ＋link", lambda n=n, i=i: self.on_link_mention(n, i, title))
-                b.setToolTip(f"{line}\n\nClick to make this mention a [[{title}]] link.")
-                self.mentions_row.addWidget(b)
-            if len(mentions) > 1:
-                self.mentions_row.addWidget(self._button("Link all", lambda m=mentions: self.on_link_all(m, title)))
-            self.mentions_row.addStretch(1)
-        if rel:
-            self.related_row.addWidget(QLabel("Related:"))
-            for n, shared in rel:
-                b = self._button(core.note_title(n), lambda n=n: self.open_note(n))
-                b.setToolTip("Shares: " + ", ".join(shared) + "\nNot linked yet.")
-                self.related_row.addWidget(b)
-            self.related_row.addStretch(1)
 
     def show_backlink_lines(self):
         lines = getattr(self, "_backlink_lines", {})
@@ -2705,24 +2501,6 @@ class SimpleBrain(QMainWindow):
             b = self.backlinks_row.itemAt(i).widget()
             if isinstance(b, QPushButton) and b.property("note") in lines:  # why it links here, not just who
                 b.setToolTip("\n".join(lines[b.property("note")][:4]))
-
-    def on_link_mention(self, note, line_no, title):
-        self.learned("mention")
-        if self.edit_in_file(note, lambda: linking.link_mention(note, line_no, title)):
-            self.save_status.setText(f"Linked {html.escape(core.note_title(note))} to {html.escape(title)}.")
-        self._mentions_note = None
-        self.render_links()
-        self.graph.recompute()
-
-    def on_link_all(self, mentions, title):
-        done = 0
-        self.learned("mention")
-        for n, i, _ in sorted(mentions, key=lambda m: -m[1]):  # bottom up: line numbers stay right
-            done += bool(self.edit_in_file(n, lambda n=n, i=i: linking.link_mention(n, i, title)))
-        self.save_status.setText(f"Linked {done} mention{'s' if done != 1 else ''} of {html.escape(title)}.")
-        self._mentions_note = None
-        self.render_links()
-        self.graph.recompute()
 
     def suggest_links(self):
         c = self.editor.textCursor()
@@ -2761,11 +2539,10 @@ class SimpleBrain(QMainWindow):
     # -- links in a note open in their own windows, beside the note (simplebrain_desk) --
     def on_note_link(self, kind, target):
         if kind == "note":
-            habits.record("note", target, os.path.join(core.VAULT, target + ".md"))
             self.open_link(target + ".md")
         else:
-            habits.record("url" if kind == "url" else "file", os.path.basename(target.rstrip("/")) or target,
-                          target if kind == "url" else core.resolve_file(target))
+            if kind != "url":
+                today_note.record_open(core.resolve_file(target))  # a course session opened counts as done
             self.open_beside(target if kind == "url" else core.resolve_file(target))
 
     def open_beside(self, target):
@@ -2826,18 +2603,6 @@ class SimpleBrain(QMainWindow):
             self._place_timer.stop()
             if new:
                 desk.place(new[0], rect)
-
-    def insert_video_time(self):
-        """'12:34 — ' on a new line: where the video opened from a note is right now (Ctrl+T)."""
-        t = desk.video_time()
-        if not t:
-            self.save_status.setText("No video playing from a note.")
-            return
-        c = self.editor.textCursor()
-        if not c.atBlockStart():
-            c.insertText("\n")
-        c.insertText(f"{t} — ")
-        self.editor.setTextCursor(c)
 
     def open_today(self):
         """File > Today: the Today note, written now."""
@@ -3275,20 +3040,18 @@ class SimpleBrain(QMainWindow):
         self.refresh_inbox()
 
     def on_classify_task(self, item):
-        """One click: a task, due on the date at the end of the text if there is one ('call the bank fri')."""
-        if core.classify_as_task(item, None) is False:
+        due = self.ask_text("Due date (optional)", "fri, tomorrow, nov 5 or MM-DD-YYYY; blank for none")
+        if due is None:
+            return
+        due = due.strip()
+        if due and not (due := self.read_date(due, "item stays in Inbox, nothing was lost.")):
+            return
+        if core.classify_as_task(item, due.isoformat() if due else None) is False:
             self.show_error(self.STALE_MSG)
         self.refresh_inbox()
         self.refresh_tasks()
 
     def on_classify_event(self, item):
-        d, t, _ = core.event_parts(item["text"])
-        if d and d >= date.today():  # 'dentist fri 2pm': the date is in it already, so no questions
-            if core.classify_as_event(item, d.isoformat(), t) is False:
-                self.show_error(self.STALE_MSG)
-            self.refresh_inbox()
-            self.refresh_calendar()
-            return
         d = self.ask_text("Event date", "fri, tomorrow, nov 5 or MM-DD-YYYY")
         if not d or not d.strip():
             return
@@ -3317,12 +3080,8 @@ class SimpleBrain(QMainWindow):
         self.tasks_list.setWordWrap(True)  # long tasks wrap instead of running off the panel
         self.tasks_list.itemChanged.connect(self.on_task_item_changed)
         self.task_buttons = RowButtons(self.tasks_list, self.task_row_buttons)
-        self.spread_button = self._button("Spread out", self.on_spread_out)
-        self.spread_button.setToolTip("More is due by today than one day holds. This moves the extras to the lightest "
-                                      "days this week (never a shift day, never more than three a day).")
-        self.spread_button.hide()
-        return (*panel_head("Tasks", self.spread_button, self._button("Refresh", self.refresh_tasks),
-                            hint="Every • line in your notes (* ones first). A date at the end when you press • "
+        return (*panel_head("Tasks", self._button("Refresh", self.refresh_tasks),
+                            hint="Every • line in your notes. A date at the end when you press • "
                                  "is its due date (or write due:MM-DD-YYYY). 'i …' sends a line to the Inbox."),
                 None, self.tasks_list)
 
@@ -3345,7 +3104,6 @@ class SimpleBrain(QMainWindow):
         for a in acts:
             a["plan"] = True
             buckets["Overdue" if a["due"] < date.today() else "Today"].insert(0, a)
-        more_due = len(buckets["Overdue"]) + len(buckets["Today"])  # counted before the lists are cut to TASK_ROWS
         if not any(buckets.values()):
             lst.addItem("No open tasks — you're clear.")
         for bucket in ("Overdue", "Today", "Upcoming", "No date"):
@@ -3375,23 +3133,7 @@ class SimpleBrain(QMainWindow):
                 lst.addItem(tail)
         lst.setUpdatesEnabled(True)
         lst.blockSignals(False)
-        due_now = more_due
-        self.spread_button.setVisible(due_now > workday.PER_DAY)
-        self.spread_button.setText(f"Spread out ({due_now - workday.PER_DAY})" if due_now > workday.PER_DAY else "Spread out")
         self.schedule_today()  # every task change passes through here
-
-    def on_spread_out(self):
-        self.save_current()
-        moved = workday.spread_out()
-        if self.current_note:
-            self.reconcile_outside()
-        self.refresh_tasks()
-        if moved:
-            self.card(f"<b>Moved {len(moved)} to lighter days</b><br>" + "<br>".join(
-                f"{html.escape(t)} → {d.strftime('%a %b')} {d.day}" for t, d in moved[:6]) +
-                "<br>Today is three things again.", [("OK", lambda c: None)], seconds=20)
-        else:
-            self.save_status.setText("No room in the coming week; nothing moved.")
 
     def on_task_item_changed(self, item):
         t = item.data(Qt.UserRole)
@@ -3403,8 +3145,6 @@ class SimpleBrain(QMainWindow):
         as a task in a note is ticked with it, so nothing has to be marked twice."""
         today_note.mark_plan_done(act)
         self.learned("tick")
-        if hasattr(self, "watch_state"):
-            watch.tick_done(self.watch_state["day"], act["text"])
         for t in core.parse_tasks():  # its twin in a note, whatever date each was given
             if not t["done"] and today_note.same_action(t["text"], act["text"]):
                 self.edit_in_file(t["file"], lambda t=t: core.toggle_task(t))
@@ -3412,8 +3152,6 @@ class SimpleBrain(QMainWindow):
 
     def after_tick(self):
         QTimer.singleShot(0, self.refresh_tasks)
-        if hasattr(self, "watch_state"):
-            self.check_three()  # the count at the top moves the moment you tick, not after Today is rebuilt
 
     def task_row_buttons(self, item):
         """Edit and Delete for the selected or hovered task (RowButtons); a plan action is changed in its workbook."""
@@ -3474,8 +3212,6 @@ class SimpleBrain(QMainWindow):
         if not result or vault != core.VAULT:
             return
         name, wrote = result
-        if hasattr(self, "watch_state"):
-            self.check_three()
         if wrote:
             if name == self.current_note:
                 self.reconcile_outside()
@@ -3485,8 +3221,6 @@ class SimpleBrain(QMainWindow):
 
     def on_task_toggle(self, task):
         self.learned("tick")
-        if hasattr(self, "watch_state") and not task.get("done"):
-            watch.tick_done(self.watch_state["day"], task["text"])  # the score counts what got done, not time at a window
         nxt = self.edit_in_file(task["file"], lambda: core.toggle_task(task))
         if nxt:
             self.save_status.setText(f"Done for today; back {nxt.strftime('%a %b')} {nxt.day}.")

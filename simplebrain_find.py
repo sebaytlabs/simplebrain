@@ -144,11 +144,9 @@ def _score(name, terms):
     return s + len(name) / 200
 
 
-def search(query, vault=None, index=None, app_list=None, wins=None, limit=8, habits=None):
-    """[(kind, label, detail, target)]: windows, notes, apps, then files, best first within each kind.
-    habits: {target: lift} from simplebrain_habits, so what you use around now ranks higher."""
+def search(query, vault=None, index=None, app_list=None, wins=None, limit=8):
+    """[(kind, label, detail, target)]: windows, notes, apps, then files, best first within each kind."""
     vault = vault or core.VAULT
-    habits = habits or {}
     terms = query.lower().split()
     if not terms:
         return []
@@ -179,8 +177,6 @@ def search(query, vault=None, index=None, app_list=None, wins=None, limit=8, hab
             files.append((s, "file", base, short_dir(p), p))
             if len(files) > 400:
                 break
-    files = [(f[0] - habits.get(f[-1], 0), *f[1:]) for f in files]
-    hits = [(h[0] - habits.get(h[-1], 0), *h[1:]) for h in hits]
     files.sort()
     hits.sort(key=lambda h: (KIND_ORDER[h[1]], h[0]))
     out = [h[1:] for h in hits if h[1] != "file"][:limit - min(4, len(files))]
@@ -229,8 +225,6 @@ def selftest():
         assert search("librewolf", vault, idx, al, {})[0][:2] == ("app", "LibreWolf")
         assert search("  ", vault, idx, al, {}) == [] and search("zzzq", vault, idx, al, {}) == []
         assert len(search("p", vault, idx, al, {}, limit=5)) <= 5
-        r = search("python", vault, idx, al, {}, habits={"Spanish OPI.md": 3})
-        assert r.index(("note", "Spanish OPI", "note", "Spanish OPI.md")) < r.index(("note", "Python", "note", "Python.md"))
         assert short_dir("/media/owner/Backup/Guitar 2023/s1.mp4") == "Backup › Guitar 2023"
     finally:
         shutil.rmtree(d, ignore_errors=True)

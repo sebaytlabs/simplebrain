@@ -29,7 +29,6 @@ from datetime import date
 
 import simplebrain_core as core
 import simplebrain_today as today_note
-import simplebrain_recommend as reco
 
 ALPN = b"simplebrain/sync/1"
 MAX_FRAME = 64 * 1024 * 1024
@@ -143,7 +142,7 @@ class DiskVault:
         from its own inputs, so syncing them would only make conflicts."""
         out, self.too_big = {}, []
         for name in core.list_notes(self.vault):
-            if name == reco.OUT_NAME or not valid_name(name) or len(out) >= MAX_NOTES:
+            if not valid_name(name) or len(out) >= MAX_NOTES:
                 continue
             try:
                 text = core.read_note(name, self.vault)
@@ -691,7 +690,6 @@ def _selftest_disk():
     with tempfile.TemporaryDirectory() as d:
         v = DiskVault(d)
         core.write_note("A.md", "one\n", d)
-        core.write_note("Recommendations.md", "generated\n", d)
         core.write_note("X - Answers.md", core.ANSWERS_MARK + "\n", d)
         open(os.path.join(d, ".config"), "w").write("ICS_URL=secret\n")
         assert set(v.snapshot()) == {"A.md"}  # generated notes and the calendar link never leave

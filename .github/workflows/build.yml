@@ -32,19 +32,16 @@ jobs:
         run: |
           python simplebrain_core.py
           python simplebrain_ics.py
-          python simplebrain_recommend.py
           python simplebrain_publish.py
           python simplebrain_sync.py
           python simplebrain_desk.py
           python simplebrain_today.py
           python simplebrain_find.py
-          python simplebrain_habits.py
           python simplebrain_update.py
           python simplebrain_watch.py
           python simplebrain_drop.py
           python simplebrain_budget.py
           python simplebrain_links.py
-          python simplebrain_day.py
           python simplebrain_mail.py
           python simplebrain_dataview.py
           QT_QPA_PLATFORM=offscreen python tests/test_app.py

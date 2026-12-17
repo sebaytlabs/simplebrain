@@ -3,16 +3,13 @@
 
 Once a minute the app hands it the active window's title (read on this computer, never sent or synced) and how
 long the keyboard and mouse have been idle. From that it keeps a day log in the settings folder (never the vault):
-drift time (for the nudge), time away, tasks ticked and which of the day's three things got done. It answers with at most one
+drift time (for the nudge) and time away. It answers with at most one
 event per tick, and the app turns that into one small card:
 
 - 'nudge'        about 10 minutes of drift (email, video sites, social, shuffling files, a blocked page):
                  "Back to it" or "Taking a break" (quiet for 15 minutes). Quiet during a shift in your calendar.
-- 'welcome'      back after 15+ minutes away: today's first thing comes up (no blank start).
 - 'wrap_up'      10 minutes before your computer time runs out (`limit:: 3h` or `limit:: until 9pm` in Home):
                  write one line about where you stopped; tomorrow's Today opens with it.
-- 'all_done'     the day's three things are done.
-- 'stretch'      90 minutes at the screen without five minutes away: stand up, drink water.
 
 What counts as drift can be tuned in Home: `focus:: youtube python` (never drift when the title has those words),
 `drift:: chess.com` (always drift). A title that shares words with one of today's three things is focus anyway.
@@ -32,10 +29,8 @@ import simplebrain_core as core
 
 DRIFT_AFTER_S = 10 * 60  # one nudge after this much drift in a row; never more often
 BREAK_S = 15 * 60  # "Taking a break" keeps it quiet this long
-AWAY_S = 15 * 60  # idle this long is away; coming back opens today's first thing
+AWAY_S = 15 * 60  # idle this long is away
 WRAP_UP_S = 10 * 60  # warned this long before the day's computer time runs out
-STRETCH_S = 90 * 60  # this long at the screen without five minutes away: time to stand up
-REST_S = 5 * 60  # five minutes idle counts as that break
 TICK_S = 60  # how often the app asks (one cheap title read: no short polling)
 SHIFT_RE = re.compile(r"\b(shift|work)\b", re.I)
 
@@ -203,7 +198,7 @@ def load_day(day, base=None):
                 return d
     except (OSError, ValueError):
         pass
-    return {"focus": 0, "drift": 0, "away": 0, "drift_by": {}, "three": [], "done": [], "events": []}
+    return {"focus": 0, "drift": 0, "away": 0, "drift_by": {}, "events": []}
 
 
 def save_day(day, data, base=None):
@@ -253,15 +248,11 @@ def tick(state, title, idle_s, now, today_words=(), words=None, quiet=False, lef
     state["last"] = now
     day = state.setdefault("day", {"focus": 0, "drift": 0, "away": 0, "drift_by": {}})
     event = None
-    if idle_s >= REST_S:
-        state["run"] = 0  # a real break resets the stretch
     if idle_s >= AWAY_S:
         day["away"] = day.get("away", 0) + step
         state["away"], state["streak"] = True, 0
         return state, None
-    state["run"] = state.get("run", 0) + (step if idle_s < REST_S else 0)
-    if state.pop("away", False):
-        event = "welcome"
+    state.pop("away", None)
     kind = classify(title, today_words, words)
     if kind == "drift":
         day["drift"] = day.get("drift", 0) + step
@@ -276,9 +267,6 @@ def tick(state, title, idle_s, now, today_words=(), words=None, quiet=False, lef
         event, state["streak"] = "nudge", 0
     if left_s is not None and left_s <= WRAP_UP_S and not state.get("warned") and event is None:
         event, state["warned"] = "wrap_up", True
-    near_end = left_s is not None and left_s <= 2 * WRAP_UP_S  # time's nearly up: the wrap-up matters, not a stretch
-    if state["run"] >= STRETCH_S and event is None and not quiet and not near_end:
-        event, state["run"] = "stretch", 0  # burnout starts with skipped breaks
     return state, event
 
 
@@ -288,41 +276,9 @@ def snooze(state, now, seconds=BREAK_S):
     return state
 
 
-def done_of_three(three, open_texts, ticked=()):
-    """Which of the day's three things are done: those ticked today (a repeating task stays open, so that's how it
-    counts), or no longer among the open tasks and plan actions."""
-    open_ = {norm(t) for t in open_texts}
-    done = {norm(t) for t in ticked}
-    return [t for t in three if norm(t) not in open_ or norm(t) in done]
-
-
-def norm(text):
-    return " ".join(core.DUE_RE.sub("", text).lower().split())
-
-
 def mins(s):
     s = int(s) // 60
     return f"{s // 60}h {s % 60:02d}m" if s >= 60 else f"{s}m"
-
-
-def score_line(day, three=None, done=None):
-    """'2 of 3 done · 5 tasks ticked': the day's score is what got done, never time spent in front of a window
-    (that counted talking to someone in a browser as focus, and anyone can sit in front of a window)."""
-    parts = []
-    if three:
-        parts.append(f"{len(done or [])} of {len(three)} done")
-    ticked = day.get("ticked", 0)
-    if ticked:
-        parts.append(f"{ticked} task{'s' if ticked != 1 else ''} ticked")
-    return " · ".join(parts) or "nothing ticked"
-
-
-def tick_done(day, text=None):
-    """A task ticked done today: the only thing the score counts."""
-    day["ticked"] = day.get("ticked", 0) + 1
-    if text:
-        day.setdefault("ticked_texts", []).append(text)
-    return day
 
 
 # ---------- the line you leave for tomorrow ----------
@@ -394,7 +350,7 @@ def selftest():
         assert st["day"]["drift"] >= 30 * 60 and st["day"]["drift_by"]
         st, e = tick(st, "x", AWAY_S + 5, t0 + timedelta(minutes=60))
         st, e = tick(st, "SimpleBrain", 0, t0 + timedelta(minutes=61))
-        assert e == "welcome"
+        assert e is None  # back from away: no card
         f0 = st["day"]["focus"]
         st, e = tick(st, "SimpleBrain", 0, t0 + timedelta(hours=5))
         assert st["day"]["focus"] - f0 == TICK_S * 3  # a laptop asleep for hours isn't counted as work
@@ -420,16 +376,6 @@ def selftest():
             st2, e = tick(st2, "SimpleBrain", 0, t0 + timedelta(minutes=i), left_s=500 - i * 60)
             ev.append(e)
         assert ev.count("wrap_up") == 1
-        st3, ev3 = {}, []
-        for i in range(100):  # 90 minutes straight: one 'stretch'; five idle minutes reset the count
-            st3, e = tick(st3, "SimpleBrain", 0, t0 + timedelta(minutes=i))
-            ev3.append(e)
-        assert ev3.count("stretch") == 1 and ev3.index("stretch") == 90
-        st4, ev4 = {"run": STRETCH_S}, []
-        st4, e4 = tick(st4, "SimpleBrain", 0, t0, left_s=WRAP_UP_S + 60)
-        assert e4 is None  # 11 minutes left: no stretch card in the way of the wrap-up
-        st3, _ = tick(st3, "SimpleBrain", REST_S, t0 + timedelta(minutes=101))
-        assert st3["run"] == 0
         park("Python: stopped at lists, page 40", now=t0, base=base)
         assert parked(t0 + timedelta(days=1), base=base) == "Python: stopped at lists, page 40"
         assert parked(t0 + timedelta(days=9), base=base) is None
@@ -439,17 +385,9 @@ def selftest():
         ev_list = [{"date": date(2026, 11, 2), "time": "14:00", "title": "Cafe shift 2pm-8pm"}]
         assert in_shift(ev_list, datetime(2026, 11, 2, 19, 30)) and not in_shift(ev_list, datetime(2026, 11, 2, 20, 30))
         assert in_shift([{"date": date(2026, 11, 2), "time": "09:00", "title": "work"}], datetime(2026, 11, 2, 16))
-        # the checklist: which of the three are done, and the score
-        three = ["Call Riverside due:2026-11-02", "Study Group lesson 3", "Close old pet store"]
-        done = done_of_three(three, ["Study Group lesson 3 due:2026-11-04", "something else"])
-        assert done == ["Call Riverside due:2026-11-02", "Close old pet store"]
-        assert done_of_three(three, ["Study Group lesson 3 due:2026-11-05"], ticked=["Study Group lesson 3 due:2026-11-04"]) == three
         day = {"focus": 7800, "drift": 1500, "drift_by": {"Instagram": 1200, "Fastmail": 300}}
-        assert score_line(day, three, done) == "2 of 3 done"  # time in front of a window never counts
-        assert score_line(tick_done(tick_done(dict(day))), three, done) == "2 of 3 done · 2 tasks ticked"
-        assert score_line({}) == "nothing ticked"
-        save_day(date(2026, 11, 2), {**day, "three": three}, base)
-        assert load_day(date(2026, 11, 2), base)["three"] == three and load_day(date(2026, 11, 3), base)["focus"] == 0
+        save_day(date(2026, 11, 2), day, base)
+        assert load_day(date(2026, 11, 2), base)["focus"] == 7800 and load_day(date(2026, 11, 3), base)["focus"] == 0
         for plat in (None, "win32", "darwin", "linux"):  # every system's branch, on any system: answers, never raises
             assert isinstance(active_title(plat), str) and isinstance(idle_seconds(plat), int), plat
     finally:
